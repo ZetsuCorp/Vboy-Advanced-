@@ -372,8 +372,9 @@ function prune(now){
 // Feed health uses the last successful response, independent of trade frequency.
 const live=()=>lastSuccess>0&&Date.now()-lastSuccess<30000;
 const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
-const freshTrade=()=>quote&&quote.time<=feedNow()&&feedNow()-quote.time<30000;
-const ready=()=>synced&&live()&&quote&&tape.length>0&&opening>0&&dateKey===dayKey(feedNow());
+const freshTrade=()=>live()&&quote&&quote.time<=feedNow()&&feedNow()-quote.time<30000;
+const dayOpenReady=()=>opening>0&&dateKey===dayKey(feedNow());
+const ready=()=>synced&&quote&&(!simulated&&watching()||live()&&tape.length>0&&dayOpenReady());
 function setBlock(){
  prune(feedNow());
  blockVolume=tape.length;
@@ -385,7 +386,8 @@ function setBlock(){
 function quoteInterrupted(error){
  const reason=error.message||'Quote unavailable';
  if(!position||over||rows.length>=roundLimit||!watching()||
-    !/failed to fetch|failed to send a request|networkerror|network request failed|timed? ?out|timeout|feed or wallet unavailable|feed or PIN expired|SOL price unavailable|quote service HTTP (429|5\d\d)|wallet or account state changed|wallet state changed|ExceededSlippage|Recent priority fee estimate unavailable|Network fee unavailable/i.test(reason))return false;
+    !/failed to fetch|failed to send a request|networkerror|network request failed|timed? ?out|timeout|feed or wallet unavailable|feed or PIN expired|SOL price unavailable|quote expired|quote service HTTP (429|5\d\d)|wallet or account state changed|wallet state changed|ExceededSlippage|Recent priority fee estimate unavailable|Network fee unavailable/i.test(reason))return false;
+ if(!simulated)return active;
  gameId=quote.id;wall=Date.now();paused=false;active=!!ready();recovering=!active;
  note=active?'Watching for the next swap.':'Waiting for fresh swaps.';
  return true
@@ -407,7 +409,7 @@ function recoverFeed(){
  processSwap(quote,Math.sign(delta))
 }
 function accept(q){
- if(active&&position&&Date.now()-wall>15000)stopForGap();
+ if(simulated&&active&&position&&Date.now()-wall>15000)stopForGap();
  const m=Math.sign(q.p-quote.p);
  delta=(q.p/quote.p-1)*100;
  tape.push(q);prune(q.time);quote=q;price=q.p;
@@ -442,7 +444,7 @@ function begin(){
  roundSwaps=0;if(!startedAt)startedAt=new Date(Date.now()).toISOString();
  const beforeFee=fees;
  waiting=peakAt=0;reviewAt=300;elapsed=0;switches=realized=0;position=true;entry=price;dir=first=call();startLeg();decision='';
- if(watching()&&!pick&&!rows.length&&price<opening){
+ if(watching()&&!pick&&!rows.length&&dayOpenReady()&&price<opening){
   high=Math.max(price,...tape.slice(-Math.max(1,Math.round(tape.length/20))).map(q=>q.p));
   // Start in WAIT. The next observed swap can open CAPTURE.
  }
@@ -640,7 +642,7 @@ function render(){
  $('slots').innerHTML=Array.from({length:Math.min(20,roundLimit)},(_,offset)=>{const i=firstSlot+offset;let r=rows[i];return '<div class="tile '+(r?col(r.net):i===n?'v':'')+'">'+(r?r.net>0?'✓':'×':i+1)+'</div>'}).join('');
  put('complete',n+' / '+roundLimit+' complete');put('fast',rows.filter(r=>r.t<=300).length+' rides within five minutes');
  $('earnbar').style.width=Math.min(100,Math.max(0,e*200))+'%';put('fees','Fees $'+fees.toFixed(4));
- put('note',over||recovering?note:!ok?feedStatus():!position&&!pick?'Ready. Press Play to start the watcher or choose your opening move.':note);
+ put('note',over||recovering?note:!ok||active&&!position?feedStatus():!active&&!position&&!pick?'Ready. Press Play to start the watcher or choose your opening move.':note);
  $('hist').innerHTML=rows.slice().reverse().map((r,i)=>'<tr><td>'+(n-i)+'</td><td>'+(r.first<0?'SOL':side(r.first))+'</td><td>'+'SELL'+'</td><td>'+r.sw+'</td><td>'+clock(r.t)+'</td><td class="'+col(r.net)+'">'+money(r.net)+'</td></tr>').join('')||'<tr><td colspan="6">No completed rounds yet</td></tr>';
  broker.render();graph('chart',series,false);graph('day',price?[...daily,price]:daily,true)
 }
@@ -653,7 +655,7 @@ function advanceClock(at){
 }
 function update(){
  let now=Date.now();drain();poll();
- if(active&&position&&(!live()||now-wall>15000))stopForGap();
+ if(simulated&&active&&position&&(!live()||now-wall>15000))stopForGap();
  startObservedRound();
  advanceClock(now);
  if(!historyBusy&&(now-historyStamp>300000||dateKey!==dayKey(feedNow()))&&now-lastHistoryTry>12000){lastHistoryTry=now;historyData()}

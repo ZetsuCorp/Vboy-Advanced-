@@ -150,7 +150,7 @@ const broker=(()=>{
   }
   if(ok&&size>raw(account.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
-  if(busy||pending){
+  if(pending||busy&&!watching()){
    put('side',pending?'VERIFY':$('review').open?'REVIEW':'QUOTE','big y');put('reason',$('walletStatus').textContent);
   }
  }
@@ -230,7 +230,8 @@ const broker=(()=>{
    buying?{action:'quote',mint,lamports:String(lamports)}:{action:'quote',mint,inputTokenRaw:String(rawHeld)});
   const fields=buying?['expectedTokenRaw','solLimitLamports','maxWalletDebitLamports','accountRentLamports']:['inputTokenRaw','expectedSolLamports','minSolLamports'];
   check(q.wallet===owner&&q.token===mint&&q.mint===mint&&Number.isInteger(q.tokenDecimals)&&q.tokenDecimals>=0&&q.tokenDecimals<=255&&
-   [...fields,'networkFeeLamports'].every(k=>uint(q[k]))&&typeof q.transaction==='string'&&q.transaction&&Number.isSafeInteger(q.expiresAt)&&q.expiresAt>Date.now()&&/^[0-9a-f]{64}$/.test(q.approvalProof),'Invalid or expired quote.');
+   [...fields,'networkFeeLamports'].every(k=>uint(q[k]))&&typeof q.transaction==='string'&&q.transaction&&Number.isSafeInteger(q.expiresAt)&&/^[0-9a-f]{64}$/.test(q.approvalProof),'Invalid quote.');
+  check(q.expiresAt>Date.now(),'Quote expired.');
   check(raw(b.SOL,9)>=BigInt(buying?q.maxWalletDebitLamports:q.networkFeeLamports),'Insufficient SOL including fees and account rent.');
   if(buying)check(q.inputLamports===String(lamports)&&BigInt(q.expectedTokenRaw)>0n,'Purchase size mismatch.');
   else check(q.tokenDecimals===decimals&&BigInt(q.inputTokenRaw)===rawHeld&&raw(b[mint],decimals)>=rawHeld&&BigInt(q.minSolLamports)>0n,'Sale size differs from the purchased position.');
@@ -267,14 +268,15 @@ const broker=(()=>{
   if(!over&&!units&&allocation<=0n){stopGame();note='SOL allocation exhausted.'}
   if(!over){
    if(watching()&&!run)pause();
-   else{active=!!ready();paused=false;recovering=!active}
+   else{active=true;paused=recovering=false}
   }
   message('Confirmed '+(p.buying?'purchase':'sale')+' · '+coin+' · See wallet history.');
   await balance()
  }
  async function order(buying,reason,vote){
   if(busy||pending||!active||!asset||!unlocked())return;
-  busy=true;pause();message('Requesting '+coin+' quote…');render();
+  let reading=true;
+  busy=true;message('Requesting '+coin+' quote…');render();
   try{
    const {q,usd,sol,terms}=await quoteOrder(buying);
    check(ready()&&freshTrade()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
@@ -295,6 +297,7 @@ const broker=(()=>{
     check(result==='approve','Order cancelled. Resume to continue.');
    }
    check(ready()&&freshTrade()&&unlocked()&&Date.now()<q.expiresAt,'Quote, feed or PIN expired. Resume for a new quote.');
+   reading=false;
    pending={buying,reason,vote,sol,overhead:buying?BigInt(q.maxWalletDebitLamports)-allocation:0n,decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
    message('Submitting to VBoy…');
    const response=await call(buying?wallet:sale,{action:buying?'buy-token':'sell-token',quote:{...q,usd}});
@@ -304,7 +307,15 @@ const broker=(()=>{
     if(delay)await new Promise(r=>setTimeout(r,delay));
     try{await reconcile();break}catch(e){if(!pending||!unlocked()||delay===16000)throw e}
    }
-  }catch(e){if(!pending)endRun();message(e.message+(pending&&!pending.signature?' Check wallet history. Submission status unknown.':''))}
+  }catch(e){
+   if(reading&&run&&unlocked()&&quoteInterrupted(e)){
+    message(e.message.replace(/ Resume to request a new quote\.| Resume for a new quote\./,''))
+   }else{
+    pause();
+    if(!pending)endRun();
+    message(e.message+(pending&&!pending.signature?' Check wallet history. Submission status unknown.':''))
+   }
+  }
   finally{busy=false;render()}
  }
  // Allow-list only public display data and game amounts. Never export credentials or quotes.
