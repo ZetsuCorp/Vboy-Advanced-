@@ -14,13 +14,13 @@
 #slots .tile{font-size:12px;min-width:0;overflow:hidden}
 @media(max-width:715px){#slots{grid-template-columns:repeat(10,minmax(0,1fr))}#extend{padding:7px 5px}#roundLimit{font-size:16px;padding:5px 2px}}
 #wallet {margin-bottom:14px;overflow-wrap:anywhere}#wallet button,#wallet input{padding:8px 12px}#wallet input{width:100px}#wallet .row{justify-content:flex-start;margin:0;gap:10px}#wallet small{display:block;margin-top:8px}#wallet [hidden],dialog:not([open]){display:none!important}#wallet summary{margin-top:10px}#walletLog a{display:block;margin:6px 0}dialog{width:min(440px,94vw);border:1px solid #594172;border-radius:16px;background:#191422;color:inherit;padding:22px}dialog::backdrop{background:#090611ce}#terms{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}#approve{background:#b998ff;color:#1a1324}#walletStatus{white-space:pre-line}#choices{margin-top:10px!important}
-</style></head><body><main>
+#solAmount{flex:1 1 68px;width:0;min-width:55px;margin:0;padding:6px 8px;color:inherit;font-size:16px}.amountRow{margin-top:6px}#walletLog{overflow-wrap:anywhere}#nextSol,#cash{overflow-wrap:anywhere}#route{color:#b998ff}</style></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>ZETSU R&amp;D &nbsp; / &nbsp; THE WINDOW GAME &nbsp; · &nbsp; <a id="practice" target="_blank" rel="noopener" href="window-game/">Paper mode ↗</a></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
-<div class="row"><b class="cap">VBoy wallet</b><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="VBoy PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
+<div class="row"><b class="cap">VBoy wallet · SOL</b><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="VBoy PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
 <button id="refresh" hidden>Refresh</button><button id="lock" hidden>Lock</button><span id="funds" class="g"></span></div>
 <small id="walletStatus" role="status">Unlock to trade. Each purchase and sale requires approval.</small>
-<div class="row" id="choices"></div>
+<small id="route">SOL → token → SOL · Pump.fun and PumpSwap</small>
 <details id="records" hidden><summary>Wallet history</summary><div id="walletLog"></div></details>
 </section>
 <dialog id="review"><b id="orderTitle" class="big"></b><p id="terms"></p><div class="pair"><button id="cancelOrder">Cancel</button><button id="approve">Approve</button></div></dialog>
@@ -32,7 +32,7 @@
 <img id="logo" hidden width="28" height="28" referrerpolicy="no-referrer" alt=""><span id="selection"></span><small id="poolInfo"></small></div>
 </form>
 <div class="stats">
-<div class="card"><div class="cap">Balance</div><div class="big" id="balance">$10.0000</div><label class="amountRow" for="startingAmount">Start ($)<input id="startingAmount" type="number" aria-label="Starting amount in USD" inputmode="decimal" autocomplete="off" required min="0.0001" step="0.0001" value="10"></label><small class="r" role="alert" id="amountError"></small></div>
+<div class="card"><div class="cap">Trade value</div><div class="big" id="balance">$10.0000</div><label class="amountRow" for="startingAmount">USD<input id="startingAmount" type="number" aria-label="Starting amount in USD" inputmode="decimal" autocomplete="off" required min="0.0001" step="0.0001" value="10"></label><label class="amountRow" for="solAmount">SOL<input id="solAmount" placeholder="—" type="number" aria-label="SOL to trade" min="0.000000001" step="0.000000001" inputmode="decimal" autocomplete="off"></label><small class="r" role="alert" id="amountError"></small></div>
 <div class="card"><div class="cap">Earnings</div><div class="big y" id="earned">$0.0000</div><small>Goal +$0.50</small><br><small id="goalDelta"></small></div>
 <div class="card"><div class="cap">Rounds</div><div class="big" id="rounds">0 / 20</div><div class="amountRow"><label for="roundLimit">Total</label><input id="roundLimit" aria-label="Total game rounds" required type="number" inputmode="numeric" autocomplete="off" min="1" step="1" value="20"><button type="button" id="extend" aria-label="Add 20 rounds">+20</button></div><small id="roundError" role="alert" class="r"></small><small id="wins">0 profitable</small></div>
 <div class="card"><div class="cap">Time in play</div><div class="big" id="total">00:00</div><small id="timeGoal">100-minute goal</small></div>
@@ -53,9 +53,10 @@
 <div class="row"><span class="cap" id="clockLabel">Window clock</span><b class="big y" id="clock">05:00</b></div>
 <hr><div class="row"><small id="goalLabel">Movement toward goal</small><b id="progress">—</b></div>
 <div class="track"><div id="bar"></div></div><div class="row"><small>0%</small><small id="percent"></small><small id="scale">0.25%</small></div><hr>
-<div class="row"><small>Available USD</small><b id="cash">—</b></div>
+<div class="row"><small>Wallet SOL</small><b id="cash">—</b></div>
+<div class="row sp"><small>Next buy</small><b id="nextSol">—</b></div>
 <div class="row sp"><small>Realized total</small><b id="banked">—</b></div>
-<div class="row sp"><small>Holdings</small><b id="stake">—</b></div>
+<div class="row sp"><small>Position</small><b id="stake">—</b></div>
 <div class="row sp"><small>Open result</small><b id="float">—</b></div>
 <div class="row sp"><small>Realized this round</small><b id="realized">—</b></div>
 <div class="row sp"><small>Round result</small><b id="net">—</b></div>
@@ -71,12 +72,12 @@
 <div class="pair"><button type="button" disabled id="report">View / print report</button><button type="button" disabled id="csv">Export CSV</button></div><div class="scroll"><table><thead><tr><th>Round</th><th>Opening</th><th>Finish</th><th>Switches</th><th>Time</th><th>Net</th></tr></thead><tbody id="hist"></tbody></table></div></div>
 <details><summary>Watcher settings</summary><div class="fields">
 <label>Network fees from wallet receipts<input type="number" min="0" max="1" step=".01" hidden id="fee" value="0"></label></div>
-<small>The watcher tracks a dip from the running high and buys on a confirmed rebound. RIDE and its five-minute clock start at BUY. Each new swap during RIDE gets five votes. Reaching +0.25%, falling one goal distance from the ride high and a confirmed downturn each add 20% for YES. Time and velocity each add 20% for NO on the same check of whether all selected rounds have closed. A score above 50% requests a sale quote. A confirmed sale returns to WAIT. Below 50% holds. Five-minute reviews and dynamic intervals continue. With Watcher off, use BUY and SELL manually. Each BUY uses the current allocation. Check the maximum wallet debit before approving. Fees and rent can increase the debit above the starting amount. Wallet changes in SOL are valued in USD at quote time. Keep this tab open until the sale confirms. Refreshing clears the local position and leaves your tokens in the wallet.</small></details>
+<small>The watcher tracks a dip from the running high and buys on a confirmed rebound. RIDE and its five-minute clock start at BUY. Each new swap during RIDE gets five votes. Reaching +0.25%, falling one goal distance from the ride high and a confirmed downturn each add 20% for YES. Time and velocity each add 20% for NO on the same check of whether all selected rounds have closed. A score above 50% requests a sale quote. A confirmed sale returns to WAIT. Below 50% holds. Five-minute reviews and dynamic intervals continue. With Watcher off, use BUY and SELL manually. Set the starting allocation in USD or SOL. The next round uses the allocation plus the confirmed net SOL change. Check the maximum wallet debit before approving. Fees and rent can increase the debit above the starting amount. Wallet changes in SOL are valued in USD at quote time. Keep this tab open until the sale confirms. Refreshing clears the local position and leaves your tokens in the wallet.</small></details>
 <details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, using the latest available batch. Provider data may be delayed. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. After a feed gap, an unfinished game continues automatically on the first fresh swap. The watcher evaluates that price with the original entry. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
 <footer>THE WINDOW GAME &nbsp; / &nbsp; <span id="footPair"></span></footer></main>
 <script src="assets/vhouse-public-config.js"></script>
 <script src="assets/vhouse-auth.js"></script>
-<script src="assets/vhouse-market-data.js"></script>
-<script src="assets/vboy.js"></script>
-<script src="assets/window.js"></script></body></html>
+<script src="assets/vhouse-market-data.js?v=sol1"></script>
+<script src="assets/vboy.js?v=sol1"></script>
+<script src="assets/window.js?v=sol1"></script></body></html>
 

@@ -2,9 +2,31 @@
 // VBoy's existing PIN, wallet and DEX controllers. No credential is stored.
 const broker=(()=>{
  const owner='9NNkw2LLC9Xx9vxzTxfUj3hYvopMLNnfeL3A5uXjbJtT';
- const wallet='vboy-wallet-controller',sale='vboy-sale-controller';
+ const wallet='vboy-advanced-wallet',sale='vboy-advanced-sale';
  const market=window.VHouseMarketData;
  let token='',until=0,asset,account,busy=false,pending=null,rawHeld=0n,decimals=0,checking=false;
+ let rate=0,allocation=null,solEntry=false;
+ const toSOL=n=>String(Number(n)/1e9)+' SOL';
+ function entered(){
+  const v=$('solAmount').value;
+  if(solEntry){
+   if(!/^(?:[0-9]+(?:[.][0-9]{0,9})?|[.][0-9]{1,9})$/.test(v))return 0n;
+   return raw(v.startsWith('.')?'0'+v:v,9)
+  }
+  const n=Math.floor(Number(amountInput.value)/rate*1e9);
+  return Number.isSafeInteger(n)&&n>0?BigInt(n):0n
+ }
+ function syncInputs(){
+  if(!rate||position||over||rows.length)return;
+  if(solEntry){
+   const value=Number(entered())/1e9*rate;
+   amountInput.value=value>0?value.toFixed(4):'';
+   editAmount()
+  }else $('solAmount').value=entered()? (Number(entered())/1e9).toFixed(9).replace(/0+$/,'').replace(/[.]$/,''):''
+ }
+ function fromUSD(){solEntry=false;syncInputs()}
+ function clearAllocation(){allocation=null;solEntry=false;$('solAmount').value=''}
+ function startAllocation(){allocation=entered()}
  const unlocked=()=>!!token&&until>Date.now();
  const message=(s)=>put('walletStatus',s);
  const check=(v,s)=>{if(!v)throw Error(s)};
@@ -27,10 +49,10 @@ const broker=(()=>{
   check(data&&!data.error,data?.error||'No response from VBoy.');return data
  }
  async function balance(){
-  const data=await call(wallet,{action:'evaluate'});
-  check(unlocked()&&data.address===owner&&['SOL','AWT','SCRAPS','AMALIE'].every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
+  const data=await call(wallet,{action:'evaluate',mint:asset?mint:null});
+  check(unlocked()&&data.address===owner&&(asset?['SOL',mint]:['SOL']).every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
   account=data;
-  put('funds',Object.entries(data.balances).filter(([k])=>['SOL','AWT','SCRAPS','AMALIE'].includes(k)).map(([k,v])=>v+' '+k).join(' · '));
+  put('funds',data.balances.SOL+' SOL · '+owner.slice(0,5)+'…'+owner.slice(-5));
   return data.balances
  }
  async function history(){
@@ -63,12 +85,22 @@ const broker=(()=>{
   $('lock').disabled=busy;
   $('refresh').disabled=busy||checking;
   $('refresh').textContent=pending?'Verify order':'Refresh';
-  if(!ok||!asset||busy||pending)$('play').disabled=$('buy').disabled=$('sell').disabled=true;
+  if(!ok||!asset||busy||pending||checking)$('play').disabled=$('buy').disabled=$('sell').disabled=true;
   if(!units)$('sell').disabled=true;else $('buy').disabled=true;
   $('reset').disabled=!!(busy||pending||units);
   $('coin').disabled=!!(busy||pending||units);
   $('watch').disabled=busy||!!pending;
-  $('choices').hidden=!!(position||busy||pending);
+  const size=allocation??entered();
+  $('solAmount').disabled=amountInput.disabled||!rate;
+  if(!solEntry&&!amountInput.disabled)syncInputs();
+  put('cash',ok?account.balances.SOL+' SOL':'—');
+  put('nextSol',units?'After sale':over?'Complete':size>0n?toSOL(size):'—');
+  put('route',asset?'SOL → '+coin+' → SOL · Pump.fun and PumpSwap':'Enter a token mint to trade with SOL.');
+  if(!units&&!active&&!recovering&&(!rate||size<=0n||!ok||size>raw(account.balances.SOL,9))){
+   $('play').disabled=$('buy').disabled=true;
+  }
+  if(ok&&size>raw(account.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
+
   if(busy||pending){
    put('side',pending?'VERIFY':'REVIEW','big y');put('reason',$('walletStatus').textContent);
   }
@@ -78,19 +110,21 @@ const broker=(()=>{
   checking=true;
   try{
    await balance();
+   if(!pending){
+    rate=await market.solPrice();
+    check(Number.isFinite(rate)&&rate>0,'SOL price unavailable. Refresh to retry.');
+    syncInputs()
+   }
    if(pending)await reconcile();
-   else message(asset?'Ready · '+asset.symbol+' · Approve each wallet trade.':'Choose AWT, SCRAPS or AMALIE for wallet trades. Other mints are available in paper mode.')
+   else message(asset?'Ready · '+coin+' · Approve each wallet trade.':'Enter a Solana token mint to trade with SOL.')
   }catch(e){message(e.message)}
   finally{checking=false;render()}
  }
  function init(){
-  asset=market.assets.find(a=>!a.native&&a.mint===mint);
+  asset=validMint(mint)&&mint!==market.assets[0].mint;
   if(mint)$('practice').href='window-game/?mint='+encodeURIComponent(mint);
-  if(mint&&!asset)message('This mint is available in paper mode. Wallet trading supports AWT, SCRAPS and AMALIE.');
-  for(const a of market.assets.filter(a=>!a.native)){
-   const b=document.createElement('button');b.textContent=a.symbol;b.disabled=a===asset;
-   b.onclick=()=>{$('coin').value=a.mint;$('selectCoin').requestSubmit()};$('choices').append(b)
-  }
+  if(mint&&!asset)message('Use a token mint. SOL is the payment asset.');
+  $('solAmount').oninput=()=>{solEntry=true;syncInputs()};
   $('unlock').onsubmit=async e=>{
    e.preventDefault();if($('unlockBtn').disabled)return;
    const pin=$('pin').value.toUpperCase();$('pin').value='';
@@ -124,29 +158,18 @@ const broker=(()=>{
  async function quoteOrder(buying){
   const [b,sol]=await Promise.all([balance(),market.solPrice()]);
   check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  const symbol=asset.symbol,lamports=Math.floor(cap/sol*1e9);
-  const usd=buying?String(cap):Math.max(.01,units*price).toFixed(2);
-  check(buying?Number.isSafeInteger(lamports)&&lamports>0:rawHeld>0n,'Invalid order size.');
-  // The sale controller floors USD / unit price. Convert to the exact held lot
-  // and independently reject any quote for a different raw token count.
-  let priceUsd=buying?0:Number(usd)/units;
-  if(!buying){
-   check(rawHeld<=BigInt(Number.MAX_SAFE_INTEGER),'Position exceeds controller precision.');
-   for(let i=0;i<4;i++){
-    const n=Math.floor(Number(usd)/priceUsd*10**decimals);
-    if(n===Number(rawHeld))break;
-    priceUsd*=1+(n>Number(rawHeld)?1:-1)*Number.EPSILON;
-   }
-  }
-  const q=await call(buying?(symbol==='SCRAPS'?'vboy-dex-scraps':'vboy-dex-controller'):sale,
-   buying?{action:'quote',token:symbol,lamports:String(lamports)}:{action:'quote',token:symbol,usd,priceUsd});
+  const symbol=coin,lamports=allocation;
+  check(buying?lamports>0n&&raw(b.SOL,9)>=lamports:rawHeld>0n,'Insufficient SOL or invalid position size.');
+  const usd=String(buying?Number(lamports)/1e9*sol:units*price);
+  const q=await call(buying?'vboy-advanced-quote':sale,
+   buying?{action:'quote',mint,lamports:String(lamports)}:{action:'quote',mint,inputTokenRaw:String(rawHeld)});
   const fields=buying?['expectedTokenRaw','solLimitLamports','maxWalletDebitLamports','accountRentLamports']:['inputTokenRaw','expectedSolLamports','minSolLamports'];
-  check(q.wallet===owner&&q.token===symbol&&q.mint===mint&&Number.isInteger(q.tokenDecimals)&&q.tokenDecimals>=0&&q.tokenDecimals<=255&&
+  check(q.wallet===owner&&q.token===mint&&q.mint===mint&&Number.isInteger(q.tokenDecimals)&&q.tokenDecimals>=0&&q.tokenDecimals<=255&&
    [...fields,'networkFeeLamports'].every(k=>uint(q[k]))&&typeof q.transaction==='string'&&q.transaction&&Number.isSafeInteger(q.expiresAt)&&q.expiresAt>Date.now()&&/^[0-9a-f]{64}$/.test(q.approvalProof),'Invalid or expired quote.');
   check(raw(b.SOL,9)>=BigInt(buying?q.maxWalletDebitLamports:q.networkFeeLamports),'Insufficient SOL including fees and account rent.');
   if(buying)check(q.inputLamports===String(lamports)&&BigInt(q.expectedTokenRaw)>0n,'Purchase size mismatch.');
-  else check(q.tokenDecimals===decimals&&BigInt(q.inputTokenRaw)===rawHeld&&raw(b[symbol],decimals)>=rawHeld&&BigInt(q.minSolLamports)>0n,'Sale size differs from the purchased position.');
-  const terms=buying?'Spend '+lamports/1e9+' SOL (about $'+cap.toFixed(4)+')\nExpected '+Number(q.expectedTokenRaw)/10**q.tokenDecimals+' '+symbol+'\nMaximum debit '+Number(q.maxWalletDebitLamports)/1e9+' SOL including fees and rent':
+  else check(q.tokenDecimals===decimals&&BigInt(q.inputTokenRaw)===rawHeld&&raw(b[mint],decimals)>=rawHeld&&BigInt(q.minSolLamports)>0n,'Sale size differs from the purchased position.');
+  const terms=buying?'Spend '+toSOL(lamports)+' (about $'+Number(usd).toFixed(4)+')\nExpected '+Number(q.expectedTokenRaw)/10**q.tokenDecimals+' '+symbol+'\nMaximum debit '+Number(q.maxWalletDebitLamports)/1e9+' SOL including fees and rent':
    'Sell '+units+' '+symbol+'\nExpected '+Number(q.expectedSolLamports)/1e9+' SOL\nMinimum '+Number(q.minSolLamports)/1e9+' SOL before fees';
   return {q,usd,sol,terms:terms+'\nNetwork fee '+Number(q.networkFeeLamports)/1e9+' SOL'}
  }
@@ -160,29 +183,32 @@ const broker=(()=>{
   const item=(await history()).find(x=>x.signature===p.signature);
   const d=item?.details;
   check(item?.success&&d?.tokenDataAvailable,'Waiting for transaction details. Use Verify order to check again.');
-  const change=d.tokenChanges.find(x=>x.symbol===asset.symbol)?.amount;
+  const change=d.tokenChanges.find(x=>x.symbol===mint)?.amount;
   const qty=Math.abs(Number(change)),fee=Number(d.fee)*p.sol,flow=(Number(d.solChange)-Number(d.fee))*p.sol;
   check(Number.isFinite(qty)&&qty>0&&Number.isFinite(fee)&&fee>=0&&Number.isFinite(flow)&&(p.buying?Number(change)>0&&flow<0:Number(change)<0&&flow>0),'Unexpected wallet changes. Check history.');
   const count=raw(change.replace(/^-/,'') ,p.decimals);
   check(p.buying||count===rawHeld,'Sale receipt mismatch.');
   check(p===pending&&unlocked(),'Unlock to finish verification.');
   rawHeld=p.buying?count:0n;decimals=p.decimals;
+  const changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
+  allocation+=(p.buying?-changeLamports:changeLamports)-raw(d.fee,9);
   const fill={qty,fee,cost:-flow,proceeds:flow,signature:p.signature};
   pending=null;
   if(p.buying)confirmedBuy(p.reason,fill);else confirmedSale(p.reason,p.vote,fill);
   wall=Date.now();gameId=quote.id;
+  if(!over&&!units&&allocation<=0n){stopGame();note='SOL allocation exhausted.'}
   if(!over){active=!!ready();paused=false;recovering=!active}
-  message('Confirmed '+(p.buying?'purchase':'sale')+' · '+asset.symbol+' · See wallet history.');
+  message('Confirmed '+(p.buying?'purchase':'sale')+' · '+coin+' · See wallet history.');
   await balance()
  }
  async function order(buying,reason,vote){
   if(busy||pending||!active||!asset||!unlocked())return;
-  busy=true;pause();message('Requesting '+asset.symbol+' quote…');render();
+  busy=true;pause();message('Requesting '+coin+' quote…');render();
   try{
    const {q,usd,sol,terms}=await quoteOrder(buying);
    check(ready()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
    message('Review the wallet quote.');
-   const result=await approve((buying?'Buy ':'Sell ')+asset.symbol,reason+'\n'+terms,q);
+   const result=await approve((buying?'Buy ':'Sell ')+coin,reason+'\n'+terms,q);
    check(result==='approve',result==='expired'?'Quote expired. Resume to continue.':'Cancelled. Resume to continue.');
    check(ready()&&unlocked()&&Date.now()<q.expiresAt,'Quote, feed or PIN expired. Resume for a new quote.');
    pending={buying,reason,vote,sol,decimals:q.tokenDecimals};
@@ -197,5 +223,5 @@ const broker=(()=>{
   }catch(e){message(e.message+(pending&&!pending.signature?' Check wallet history. Submission status unknown.':''))}
   finally{busy=false;render()}
  }
- return {init,render:controls,order,get busy(){return busy||!!pending}}
+ return {init,clearAllocation,startAllocation,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
 })();
