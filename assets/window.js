@@ -14,8 +14,8 @@ function validMint(s){
  for(const c of s)n=n*58n+BigInt('123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'.indexOf(c));
  return s.match(/^1*/)[0].length+(n?Math.ceil(n.toString(16).length/2):0)===32
 }
-async function request(path){
- const r=await fetch(api+path,{cache:'no-store',signal:AbortSignal.timeout(12000)});
+async function request(path,timeout=12000){
+ const r=await fetch(api+path,{cache:'no-store',signal:AbortSignal.timeout(timeout)});
  if(!r.ok)throw Error(r.status===429?'Solana feed rate limited':'Solana data unavailable');
  return r.json()
 }
@@ -93,10 +93,45 @@ function drain(){
  synced=!!quote&&coverage<=now-300000;
  if(recovering)recoverFeed();
 }
+// Share one read per pool per poll interval. Each tab still ingests its own copy.
+let swapRead;
+async function fetchSwaps(address){
+ try{
+  const batch=await request('pools/'+address+'/trades',6000);
+  if(Array.isArray(batch?.data))return batch.data
+ }catch(e){
+  if(e.message.includes('limited'))throw e
+ }
+ if(!simulated){
+  try{
+   const auth=window.VHouseAuth;
+   await auth.ready;
+   const {data,error}=await auth.getClient().functions.invoke('vboy-market-feed',{body:{pool:address},signal:AbortSignal.timeout(9000)});
+   if(error?.context?.status===429)throw Error('Solana feed rate limited');
+   if(!error&&Array.isArray(data?.data))return data.data
+  }catch(e){if(e.message.includes('limited'))throw e}
+ }
+ throw Error('Swap feed unavailable')
+}
+async function readSwaps(){
+ if(simulated){
+  const shared=await broker.readSwaps(pool);
+  return shared??fetchSwaps(pool)
+ }
+ const now=Date.now();
+ if(swapRead?.pool===pool&&now<swapRead.until)return swapRead.job;
+ const read={pool,until:now+10000,job:fetchSwaps(pool)};
+ swapRead=read;
+ try{return await read.job}
+ catch(e){
+  if(e.message.includes('limited'))read.until=Date.now()+30000;
+  throw e
+ }
+}
 async function poll(){
  if(!pool||fetching||Date.now()<nextPoll)return;
  fetching=true;nextPoll=Date.now()+10000;
- try{ingest((await request('pools/'+pool+'/trades')).data)}
+ try{ingest(await readSwaps())}
  catch(e){feedNote=e.message+' · Retrying automatically.';nextPoll=Date.now()+(e.message.includes('limited')?30000:10000)}
  finally{fetching=false}
 }

@@ -27,6 +27,14 @@
     }
     return
    }
+   if(joined&&msg?.type==='swaps'&&typeof msg.id==='string'){
+    const reply={type:'swaps',id:msg.id};
+    channel.postMessage({...reply,pending:true});
+    try{reply.rows=pool&&pool===msg.pool?await readSwaps():null}
+    catch(e){reply.error=e.message}
+    channel.postMessage(reply);
+    return
+   }
    if(!joined||!wallet||msg?.type!=='quote'||typeof msg.id!=='string'||quoting)return;
    quoting=true;
    try{

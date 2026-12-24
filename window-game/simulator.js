@@ -19,12 +19,32 @@ const broker=(()=>{
   channel.onmessage=({data})=>{
    if(!opened&&data?.state&&data.mint===mint){seed=data;open();return}
    if(data?.records&&seed){seed.history=data.records;drawHistory();return}
+   if(data?.type==='swaps'){
+    const job=reads.get(data.id);
+    if(job){
+     clearTimeout(job.timer);
+     if(data.pending){job.timer=setTimeout(job.fallback,16000);return}
+     reads.delete(data.id);
+     if(data.error)job.reject(Error(data.error));else job.resolve(data.rows)
+    }
+    return
+   }
    if(waiting&&data?.id===waiting.id){
     const job=waiting;waiting=null;clearTimeout(job.timer);
     if(data.error)job.reject(Error(data.error));else job.resolve(data.quote)
    }
   };
   if(seed)open();else channel.postMessage('ready')
+ }
+ const reads=new Map();
+ function readSwaps(pool){
+  if(!channel||!seed||seed.state?.pool!==pool)return null;
+  return new Promise((resolve,reject)=>{
+   const id=crypto.randomUUID();
+   const fallback=()=>{reads.delete(id);resolve(null)};
+   reads.set(id,{resolve,reject,fallback,timer:setTimeout(fallback,1500)});
+   channel.postMessage({type:'swaps',id,pool})
+  })
  }
  function requestQuote(buying,amount){
   return new Promise((resolve,reject)=>{
@@ -307,5 +327,5 @@ const broker=(()=>{
   }catch(e){endRun();message(e.message)}
   finally{busy=false;render()}
  }
- return {simulated:true,receive,restore,metadata,beforeLoad,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy}}
+ return {simulated:true,readSwaps,receive,restore,metadata,beforeLoad,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy}}
 })();
