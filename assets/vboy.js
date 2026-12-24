@@ -190,7 +190,7 @@ const broker=(()=>{
   };
   $('watch').onchange=()=>{
    endRun();if(watching())pick=0;
-   if(position&&watching()){pause();message('Resume to start the watcher.')}
+   if((active&&!position)||(position&&watching())){pause();message('Resume to start the watcher.')}
    render()
   };
   $('lock').onclick=()=>{lock();render()};
@@ -214,7 +214,7 @@ const broker=(()=>{
  }
  // Play uses the existing unlocked VBoy session. Only order signals request quotes.
  function startRun(){
-  if(busy||checking||pending||!asset||!unlocked()||!account||!ready())return false;
+  if(busy||checking||pending||!asset||!unlocked()||!account||!canPlay())return false;
   if(!position)allocation=entered();
   if(!watching())return true;
   if(!run)run={limit:roundLimit,overhead:units?lastOverhead:null,mint,session:token};
@@ -277,7 +277,7 @@ const broker=(()=>{
   busy=true;pause();message('Requesting '+coin+' quote…');render();
   try{
    const {q,usd,sol,terms}=await quoteOrder(buying);
-   check(ready()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
+   check(ready()&&freshTrade()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
    if(watching()){
     check(run&&run.session===token&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
     check(q.slippagePercent===1,'Unexpected swap tolerance.');
@@ -294,7 +294,7 @@ const broker=(()=>{
     const result=await approve((buying?'Buy ':'Sell ')+coin,reason+'\n'+terms,q);
     check(result==='approve','Order cancelled. Resume to continue.');
    }
-   check(ready()&&unlocked()&&Date.now()<q.expiresAt,'Quote, feed or PIN expired. Resume for a new quote.');
+   check(ready()&&freshTrade()&&unlocked()&&Date.now()<q.expiresAt,'Quote, feed or PIN expired. Resume for a new quote.');
    pending={buying,reason,vote,sol,overhead:buying?BigInt(q.maxWalletDebitLamports)-allocation:0n,decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
    message('Submitting to VBoy…');
    const response=await call(buying?wallet:sale,{action:buying?'buy-token':'sell-token',quote:{...q,usd}});

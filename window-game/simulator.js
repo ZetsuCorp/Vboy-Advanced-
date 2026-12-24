@@ -147,7 +147,7 @@ const broker=(()=>{
   $('solAmount').oninput=()=>{solEntry=true;syncInputs()};
   $('watch').onchange=()=>{
    endRun();if(watching())pick=0;
-   if(position&&watching()){pause();note='Resume to start the watcher.';message(note)}
+   if((active&&!position)||(position&&watching())){pause();note='Resume to start the watcher.';message(note)}
    render()
   };
   $('refresh').onclick=async()=>{
@@ -171,14 +171,14 @@ const broker=(()=>{
   put('funds',w.address);
   $('watch').checked=seed.watch;roundInput.value=seed.rounds;amountInput.value=seed.usd;$('solAmount').value=seed.sol;
   if(seed.state){
-   ({coin,pool,leg,venue,feedNote,historyNote,poolLiquidity,quote,opening,dateKey,series,daily,moves,price,delta,historyStamp,queue,tail,coverage,seq,lastSuccess,segments,roundLimit,startingAmount,units,paid,cap,rows,over,position,elapsed,total,fees,switches,realized,first,entry,stake,dir,why,note,pick,reviewAt,waiting,peakAt,rideTrades,lastVote,journal,roundSwaps,startedAt,blockVolume,tape,synced,carry,block,decision,gameId,high,low,capturing,riding,evidence}=structuredClone(seed.state));
+   ({coin,pool,leg,venue,feedNote,historyNote,poolLiquidity,quote,opening,dateKey,series,daily,moves,price,delta,historyStamp,queue,tail,collectionStart,seq,lastSuccess,segments,roundLimit,startingAmount,units,paid,cap,rows,over,position,elapsed,total,fees,switches,realized,first,entry,stake,dir,why,note,pick,reviewAt,waiting,peakAt,rideTrades,lastVote,journal,roundSwaps,startedAt,blockVolume,tape,synced,carry,block,decision,gameId,high,low,capturing,riding,evidence}=structuredClone(seed.state));
    for(const [id,value] of Object.entries(seed.fields))put(id,value);
    if(pool)$('tradesLink').href='https://www.geckoterminal.com/solana/pools/'+pool;
    if(/^https:\/\//i.test(seed.logo||'')){$('logo').onload=()=>$('logo').hidden=false;$('logo').src=seed.logo}
 
    active=seed.active;paused=seed.paused;recovering=seed.recovering;wall=Date.now();
    game=w.game;allocation=w.allocation;rawHeld=w.rawHeld;decimals=w.decimals;lastOverhead=w.lastOverhead;
-   if(watching()&&position&&!over)run={limit:roundLimit,overhead:w.overhead,mint};
+   if(watching()&&(active||position)&&!over)run={limit:roundLimit,overhead:w.overhead,mint};
    if(seed.inFlight){pause();note='Pending transaction excluded. Resume from the last confirmed position.';message(note)}
   }else{
    roundLimit=Number(seed.rounds);startingAmount=cap=Number(seed.usd);
@@ -237,7 +237,7 @@ const broker=(()=>{
   })
  }
  function startRun(){
-  if(busy||checking||pending||!asset||!unlocked()||!account||!ready())return false;
+  if(busy||checking||pending||!asset||!unlocked()||!account||!canPlay())return false;
   if(!position)allocation=entered();
   if(!watching())return true;
   if(!run)run={limit:roundLimit,overhead:units?lastOverhead:null,mint};
@@ -306,7 +306,7 @@ const broker=(()=>{
   busy=true;active=recovering=paused=false;message('Requesting '+coin+' quote…');render();
   try{
    const {q,sol,terms}=await quoteOrder(buying);
-   check(ready()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
+   check(ready()&&freshTrade()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
    if(watching()){
     check(run&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
     check(q.slippagePercent===1,'Unexpected swap tolerance.');
@@ -323,7 +323,7 @@ const broker=(()=>{
     const result=await approve((buying?'Buy ':'Sell ')+coin,reason+'\n'+terms,q);
     check(result==='approve','Order cancelled. Resume to continue.');
    }
-   check(ready()&&unlocked()&&Date.now()<q.expiresAt,'Quote, feed or PIN expired. Resume for a new quote.');
+   check(ready()&&freshTrade()&&unlocked()&&Date.now()<q.expiresAt,'Quote, feed or PIN expired. Resume for a new quote.');
    reading=false;
    settle(q,sol,buying,reason,vote)
   }catch(e){

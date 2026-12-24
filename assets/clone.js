@@ -10,7 +10,7 @@
    usd:amountInput.value,sol:$('solAmount').value,rounds:roundInput.value,
    fields:Object.fromEntries(['selection','pairName','poolInfo','footPair','market','range'].map(id=>[id,$(id).textContent])),
    logo:$('logo').getAttribute('src'),history:wallet?Array.from($('walletLog').children,a=>a.textContent):[],
-   state:{coin,pool,leg,venue,feedNote,historyNote,poolLiquidity,quote,opening,dateKey,series,daily,moves,price,delta,historyStamp,queue,tail,coverage,seq,lastSuccess,segments,roundLimit,startingAmount,units,paid,cap,rows,over,position,elapsed,total,fees,switches,realized,first,entry,stake,dir,why,note,pick,reviewAt,waiting,peakAt,rideTrades,lastVote,journal,roundSwaps,startedAt,blockVolume,tape,synced,carry,block,decision,gameId,high,low,capturing,riding,evidence}
+   state:{coin,pool,leg,venue,feedNote,historyNote,poolLiquidity,quote,opening,dateKey,series,daily,moves,price,delta,historyStamp,queue,tail,collectionStart,seq,lastSuccess,segments,roundLimit,startingAmount,units,paid,cap,rows,over,position,elapsed,total,fees,switches,realized,first,entry,stake,dir,why,note,pick,reviewAt,waiting,peakAt,rideTrades,lastVote,journal,roundSwaps,startedAt,blockVolume,tape,synced,carry,block,decision,gameId,high,low,capturing,riding,evidence}
   });
   link.href='window-game/?mint='+encodeURIComponent(mint)+'#'+key;
   const timer=setTimeout(()=>channel.close(),30000);

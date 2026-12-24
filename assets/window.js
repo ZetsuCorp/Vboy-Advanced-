@@ -7,7 +7,7 @@ let coin='Token',pool='',leg='',venue='',feedNote='Paste a Solana mint address a
 let quote=null,opening=0,dateKey='',series=[],daily=[],moves=[],price=0,delta=0,fetching=false,historyBusy=false,historyStamp=0;
 // Pace cached swap batches by their original timestamps. The round timer still uses wall time.
 const feedDelay=0,feedNow=()=>Date.now()-feedDelay;
-let queue=[],tail=null,coverage=Infinity,seq=0,nextPoll=0,lastSuccess=0;
+let queue=[],tail=null,collectionStart=null,seq=0,nextPoll=0,lastSuccess=0;
 function validMint(s){
  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s))return false;
  let n=0n;
@@ -46,16 +46,13 @@ function partialHistory(){
  return segments.filter(s=>s.last>now-300000&&s.first<=now).length>1
 }
 function ingest(data){
- if(!data.length)throw Error('No recent swaps');
+ if(!data.length){lastSuccess=Date.now();feedNote='';drain();return}
  const seen=new Set(),now=feedNow(),cutoff=now-300000;
  const batch=data.map(normalize).reverse().sort((a,b)=>a.time-b.time).filter(q=>!seen.has(q.key)&&seen.add(q.key));
  const newest=batch.at(-1);
- // The startup clock can only advance. A later page never resets its origin.
- if(!tail)coverage=data.length<300?-Infinity:batch[0].time;
- else coverage=Math.min(coverage,batch[0].time);
- if(!tail||newest.time>=tail.time){
-  tail=newest;lastSuccess=Date.now();feedNote=''
- }
+ // A successful poll can repeat the last trade. Only distinct swaps enter the tape.
+ lastSuccess=Date.now();feedNote='';
+ if(!tail||newest.time>=tail.time)tail=newest;
  const inRange=batch.filter(q=>q.time>cutoff);
  if(inRange.length){
   linkBatch(inRange,cutoff);
@@ -90,7 +87,7 @@ function drain(){
   else {quote=q;price=q.p;series=[price];tape.push(q)}
  }
  prune(now);
- synced=!!quote&&coverage<=now-300000;
+ synced=collectionStart!==null&&now>=collectionStart+300000;
  if(recovering)recoverFeed();
 }
 // Share one read per pool per poll interval. Each tab still ingests its own copy.
@@ -148,13 +145,15 @@ async function historyData(){
   dateKey=key;historyStamp=Date.now();historyNote=''
  }catch(e){historyNote=e.message+' · Retrying day snapshot.'}finally{historyBusy=false}
 }
+function collecting(){return collectionStart!==null&&!synced}
+function remainingCollection(){return clock(Math.ceil(Math.max(0,collectionStart+300000-feedNow())/1000))}
 function feedStatus(){
+ if(collecting())return 'Collecting market data · '+remainingCollection()+' remaining'+(feedNote?' · '+feedNote:'');
  if(!pool||feedNote)return feedNote;
- if(!tail)return 'Fetching individual swaps…';
- if(!quote&&(coverage===-Infinity||coverage>feedNow()))return 'Buffering the first swaps…';
- if(!synced)return 'Collecting five minutes of swaps · '+Math.max(1,Math.ceil((coverage+300000-feedNow())/1000))+'s remaining';
- if(!live())return 'Waiting for fresh swaps. Scoring paused.';
- return historyNote||'Loading today’s opening price…'
+ if(!live())return 'Checking market feed…';
+ if(!quote||!tape.length)return 'Watching the market · Waiting for the next trade';
+ if(!opening||dateKey!==dayKey(feedNow()))return historyNote||'Loading today’s opening price…';
+ return 'Watching the market'
 }
 async function resolveMint(){
  try{
@@ -164,6 +163,7 @@ async function resolveMint(){
   if(!x){feedNote='No indexed Solana pool for this mint. Check the address.';return}
   const t=r.included?.find(x=>x.id===id)?.attributes||{},a=x.attributes;
   coin=t.symbol||mint.slice(0,6);venue=x.relationships.dex.data.id;leg=sideOf(x);pool=a.address;
+  collectionStart=feedNow();synced=false;
   document.title=(simulated?'Round simulator · ':'VBoy Advanced · ')+coin;
   put('market',coin+' / USD');put('pairName',a.name);put('footPair',coin+' · Solana');
   put('selection',[t.name||coin,a.name,venue,'Solana'].join(' · '));
@@ -172,7 +172,7 @@ async function resolveMint(){
   put('poolInfo',[usd>0?'Pool quote $'+fmt(usd):'',liquidity>0?'Liquidity $'+Math.round(liquidity).toLocaleString('en-US'):''].filter(Boolean).join(' · '));
   $('tradesLink').href='https://www.geckoterminal.com/solana/pools/'+pool;
   if(/^https:\/\//i.test(t.image_url)){const img=$('logo');img.onload=()=>img.hidden=false;img.src=t.image_url}
-  feedNote='';poll();historyData()
+  feedNote='';poll();historyData();render()
  }catch{feedNote='Unable to look up this mint. Retrying automatically.';setTimeout(resolveMint,30000)}
 }
 function marketSetup(){
@@ -183,7 +183,7 @@ function marketSetup(){
   put('inputError','');
   if(code===mint&&pool)return;
   if(broker.busy||units){put('inputError','Finish the current order or position before changing tokens.');return}
-  if((position||rows.length)&&!confirm('Load another token and reset this window?')){$('coin').value=mint;return}
+  if((active||position||rows.length)&&!confirm('Load another token and reset this window?')){$('coin').value=mint;return}
   if(simulated&&!broker.beforeLoad(code))return;
   location.search='?mint='+encodeURIComponent(code)
  };
@@ -206,7 +206,7 @@ function saveRounds(n){
  try{sessionStorage.setItem(roundKey,String(n))}catch{}
 }
 function editRounds(){
- if(position||over||rows.length)return;
+ if(active||position||over||rows.length)return;
  const valid=validRounds(roundInput.value);
  put('roundError',valid?'':'Enter a positive whole number.');
  if(valid)saveRounds(Number(roundInput.value));
@@ -229,7 +229,7 @@ function parseAmount(value){
 let startingAmount=10;
 try{startingAmount=parseAmount(sessionStorage.getItem(amountKey))??10}catch{}
 function editAmount(){
- if(position||over||rows.length)return;
+ if(active||position||over||rows.length)return;
  const n=parseAmount(amountInput.value);
  put('amountError',n===null?'Enter a positive USD amount with up to 4 decimals.':'');
  if(n!==null){
@@ -369,8 +369,11 @@ function prune(now){
  let i=0;while(i<tape.length&&tape[i].time<=now-300000)i++;
  if(i)tape.splice(0,i)
 }
-const live=()=>synced&&quote&&Date.now()-lastSuccess<30000&&feedNow()-quote.time<30000&&quote.time<=feedNow();
-const ready=()=>live()&&tape.length>0&&opening>0&&dateKey===dayKey(feedNow());
+// Feed health uses the last successful response, independent of trade frequency.
+const live=()=>lastSuccess>0&&Date.now()-lastSuccess<30000;
+const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
+const freshTrade=()=>quote&&quote.time<=feedNow()&&feedNow()-quote.time<30000;
+const ready=()=>synced&&live()&&quote&&tape.length>0&&opening>0&&dateKey===dayKey(feedNow());
 function setBlock(){
  prune(feedNow());
  blockVolume=tape.length;
@@ -404,14 +407,14 @@ function recoverFeed(){
  processSwap(quote,Math.sign(delta))
 }
 function accept(q){
- if(active&&(q.time-quote.time>=30000||Date.now()-wall>15000||!opening||dateKey!==dayKey(q.time)))stopForGap();
+ if(active&&position&&Date.now()-wall>15000)stopForGap();
  const m=Math.sign(q.p-quote.p);
  delta=(q.p/quote.p-1)*100;
  tape.push(q);prune(q.time);quote=q;price=q.p;
  moves.push(m);moves=moves.slice(-12);series.push(price);series=series.slice(-85);
  if(recovering)recoverFeed();
  else if(active&&position&&q.id>gameId){
-  if(!ready()){stopForGap();return}
+  if(!ready())return
   processSwap(q,m)
  }
 }
@@ -449,7 +452,7 @@ function begin(){
  const openBuy=pick===1;pick=0;note='Round '+(rows.length+1)+' opened '+(dir===1?'BUY at $':'in USD at $')+fmt(entry);if(openBuy)enterRide('Manual')
 }
 function enterRide(reason){
- if(!active||!position||units||!ready())return;
+ if(!active||!position||units||!ready()||!freshTrade())return;
  broker.order(true,reason,null)
 }
 function confirmedBuy(reason,fill){
@@ -521,7 +524,7 @@ function watch(){
  observe('Hold',(review?'5 min · ':'')+(auto?phase()+' · waiting':'Watcher off'));setBlock()
 }
 function finishSale(reason,vote=null){
- if(active&&units)broker.order(false,reason,vote)
+ if(active&&units&&freshTrade())broker.order(false,reason,vote)
 }
 function confirmedSale(reason,vote,fill){
  const mark=price;price=fill.proceeds/units;high=Math.max(high,price);
@@ -536,25 +539,33 @@ function confirmedSale(reason,vote,fill){
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 function manual(d){
- if(watching()||!ready()||over)return;
+ if(watching()||!ready()||!freshTrade()||over)return;
  if(!position&&d<0)return;
  if(!position){pick=d;note='Opening choice saved. Press Play.'}
  else if(active&&dir!==d){advanceClock(Date.now());price=quote.p;if(d<0)finishSale('Manual');else enterRide('Manual')}
  render()
 }
 $('buy').onclick=()=>manual(1);$('sell').onclick=()=>manual(-1);
+// Play can arm WAIT before a trade exists. Never invent a price or replay the initial batch.
+function startObservedRound(){
+ if(!active||position||!ready()||over)return;
+ price=quote.p;gameId=quote.id;
+ if(watching())pick=0;
+ begin()
+}
 $('play').onclick=()=>{
  if(broker.busy)return;
  if(active||recovering){advanceClock(Date.now());active=recovering=false;paused=true;observe('Pause','Manual pause');note='Paused. Wallet holdings unchanged.'}
- else if(ready()&&!over&&rows.length<roundLimit){
+ else if(canPlay()&&!over&&rows.length<roundLimit){
  if(!position){editRounds();if(!validRounds(roundInput.value))return;editAmount();if(parseAmount(amountInput.value)===null)return}
  if(!broker.startRun())return;
- price=quote.p;wall=Date.now();gameId=quote.id;active=true;paused=false;
- if(!position){if(watching())pick=0;begin()}else{setBlock();observe('Resume','Fresh interval');note='Resumed at the latest quote.';watch()}
+ wall=Date.now();gameId=quote?.id??0;active=true;paused=false;
+ if(!position)startObservedRound();
+ else{setBlock();observe('Resume','Fresh interval');note='Resumed · Watching for the next trade.';if(ready()&&freshTrade())watch()}
  }
  render()
 };
-$('reset').onclick=()=>{if((units&&!simulated)||broker.busy)return;if(!position||confirm('Reset this window and clear its results?'))reset()};
+$('reset').onclick=()=>{if((units&&!simulated)||broker.busy)return;if((!position&&!active)||confirm('Reset this window and clear its results?'))reset()};
 function graph(id,a,mini){
  const c=$(id),g=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,k=devicePixelRatio||1;
  c.width=w*k;c.height=h*k;g.scale(k,k);g.font='11px system-ui';
@@ -573,7 +584,7 @@ function graph(id,a,mini){
  g.fillStyle=color;g.beginPath();g.arc(right,Y(a.at(-1)),3.5,0,Math.PI*2);g.fill()
 }
 function render(){
- amountInput.disabled=!!(position||over||rows.length);
+ amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;
  $('extend').disabled=over||!validRounds(roundLimit+20);
  const invalidRounds=!roundInput.disabled&&!validRounds(roundInput.value);
@@ -589,14 +600,14 @@ function render(){
  put('open',opening?'Detroit open $'+fmt(opening):'Waiting for Detroit day open');
  put('dayMove',price&&opening?pct((price/opening-1)*100):'—',col(price-opening));put('target',position?(dir===1?'Goal $'+fmt(entry*1.0025):'High $'+fmt(high)):'—');
  put('round',over?'FINISHED':'ROUND '+String(n+1).padStart(2,'0'));
- put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':watching()&&!pick&&ok?(position?phase():'WAIT'):d?(d===1?'↑ BUY':'↓ SELL'):'—','big '+col(d));
+ put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':active&&!position?'WAIT':watching()&&!pick&&ok?(position?phase():'WAIT'):d?(d===1?'↑ BUY':'↓ SELL'):'—','big '+col(d));
 
- put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):position&&watching()?
+ put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):active&&!position?feedStatus():position&&watching()?
   (dir<0?(capturing?'CAPTURE · Low $'+fmt(low)+' · Waiting for rebound':'WAIT · Tracking high $'+fmt(high)):
   'RIDE · Peak $'+fmt(high)+' · Watching all five signals'):
-  position?why:pick?'Manual opening choice':ok?(watching()?'Wait for a dip after Play':'Choose BUY manually'):'Waiting for today’s snapshot');
- put('clockLabel',position&&dir<0?'Window clock · starts at BUY':'Window clock');
- put('clock',(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
+  position?why:pick?'Manual opening choice':ok?(watching()?'Wait for a dip after Play':'Choose BUY manually'):feedStatus());
+ put('clockLabel',collecting()?'Market collection':synced&&!position&&!over?'Collection complete':position&&dir<0?'Window clock · starts at BUY':'Window clock');
+ put('clock',collecting()?remainingCollection():synced&&!position&&!over?'00:00':(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
  $('bar').style.cssText='width:'+Math.min(100,Math.abs(p)*(dir<0?100:40000))+'%;background:'+(p<0?'#ff8099':'#63efba');
  put('percent',position&&dir>0?Math.round(Math.abs(p)*40000)+'% '+(p<0?'away':'complete'):'');
@@ -606,7 +617,7 @@ function render(){
  put('goalLabel',dir<0&&position?'Dip from high':'Movement toward goal');
  put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
  let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
- $('play').disabled=invalidRounds||invalidAmount||over||(!ok&&!recovering);$('buy').disabled=$('sell').disabled=invalidRounds||invalidAmount||!ok||over||paused;
+ $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());$('buy').disabled=$('sell').disabled=invalidRounds||invalidAmount||!ok||!freshTrade()||over||paused;
  put('play',active||recovering?'Ⅱ Pause':paused?'▶ Resume':'▶ Play');
  put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · Wallet · '+broker.mode()+'.');
  $('moves').innerHTML=Array.from({length:12},(_,i)=>{let m=moves[i];return '<span class="tile '+(m?col(m):'')+'">'+(m?m>0?'↑':'↓':m===0?'–':'·')+'</span>'}).join('');
@@ -642,8 +653,8 @@ function advanceClock(at){
 }
 function update(){
  let now=Date.now();drain();poll();
- let ok=!!ready();
- if(active&&(!ok||now-wall>15000))stopForGap();
+ if(active&&position&&(!live()||now-wall>15000))stopForGap();
+ startObservedRound();
  advanceClock(now);
  if(!historyBusy&&(now-historyStamp>300000||dateKey!==dayKey(feedNow()))&&now-lastHistoryTry>12000){lastHistoryTry=now;historyData()}
  render()
