@@ -377,6 +377,16 @@ function setBlock(){
  const raw=tape.length+carry,size=Math.max(1,Math.round(raw/20));
  block={start:price,size,up:0,down:0,flat:0,n:0,remainder:raw<20?0:raw-size*20}
 }
+// Only pre-submission read failures can return the watcher to observation.
+// Never replay an order. The next fresh swap must pass the normal decision logic.
+function quoteInterrupted(error){
+ const reason=error.message||'Quote unavailable';
+ if(!position||over||rows.length>=roundLimit||!watching()||
+    !/failed to fetch|failed to send a request|networkerror|network request failed|timed? ?out|timeout|feed or wallet unavailable|feed or PIN expired|SOL price unavailable|quote service HTTP (429|5\d\d)|wallet or account state changed|wallet state changed|ExceededSlippage|Recent priority fee estimate unavailable|Network fee unavailable/i.test(reason))return false;
+ gameId=quote.id;wall=Date.now();paused=false;active=!!ready();recovering=!active;
+ note=active?'Watching for the next swap.':'Waiting for fresh swaps.';
+ return true
+}
 function stopForGap(){
  if(!active||!position||over||rows.length>=roundLimit)return;
  active=false;paused=recovering=true;
@@ -581,7 +591,7 @@ function render(){
  put('round',over?'FINISHED':'ROUND '+String(n+1).padStart(2,'0'));
  put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':watching()&&!pick&&ok?(position?phase():'WAIT'):d?(d===1?'↑ BUY':'↓ SELL'):'—','big '+col(d));
 
- put('reason',over?'Window closed':recovering?note:paused?'Manually paused':position&&watching()?
+ put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):position&&watching()?
   (dir<0?(capturing?'CAPTURE · Low $'+fmt(low)+' · Waiting for rebound':'WAIT · Tracking high $'+fmt(high)):
   'RIDE · Peak $'+fmt(high)+' · Watching all five signals'):
   position?why:pick?'Manual opening choice':ok?(watching()?'Wait for a dip after Play':'Choose BUY manually'):'Waiting for today’s snapshot');

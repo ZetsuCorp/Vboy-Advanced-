@@ -147,7 +147,7 @@ const broker=(()=>{
   $('solAmount').oninput=()=>{solEntry=true;syncInputs()};
   $('watch').onchange=()=>{
    endRun();if(watching())pick=0;
-   if(position&&watching()){pause();message('Resume to start the watcher.')}
+   if(position&&watching()){pause();note='Resume to start the watcher.';message(note)}
    render()
   };
   $('refresh').onclick=async()=>{
@@ -179,7 +179,7 @@ const broker=(()=>{
    active=seed.active;paused=seed.paused;recovering=seed.recovering;wall=Date.now();
    game=w.game;allocation=w.allocation;rawHeld=w.rawHeld;decimals=w.decimals;lastOverhead=w.lastOverhead;
    if(watching()&&position&&!over)run={limit:roundLimit,overhead:w.overhead,mint};
-   if(seed.inFlight){pause();message('Pending transaction excluded. Resume from the last confirmed position.')}
+   if(seed.inFlight){pause();note='Pending transaction excluded. Resume from the last confirmed position.';message(note)}
   }else{
    roundLimit=Number(seed.rounds);startingAmount=cap=Number(seed.usd);
   }
@@ -302,7 +302,8 @@ const broker=(()=>{
  }
  async function order(buying,reason,vote){
   if(busy||pending||!active||!asset||!unlocked())return;
-  busy=true;pause();message('Requesting '+coin+' quote…');render();
+  let reading=true;
+  busy=true;active=recovering=paused=false;message('Requesting '+coin+' quote…');render();
   try{
    const {q,sol,terms}=await quoteOrder(buying);
    check(ready()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
@@ -323,8 +324,15 @@ const broker=(()=>{
     check(result==='approve','Order cancelled. Resume to continue.');
    }
    check(ready()&&unlocked()&&Date.now()<q.expiresAt,'Quote, feed or PIN expired. Resume for a new quote.');
+   reading=false;
    settle(q,sol,buying,reason,vote)
-  }catch(e){endRun();message(e.message)}
+  }catch(e){
+   if(reading&&run&&unlocked()&&quoteInterrupted(e)){
+    message(e.message.split('. Resume')[0]+' · '+note)
+   }else{
+    pause();note=e.message;endRun();message(e.message)
+   }
+  }
   finally{busy=false;render()}
  }
  return {simulated:true,readSwaps,receive,restore,metadata,beforeLoad,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy}}
