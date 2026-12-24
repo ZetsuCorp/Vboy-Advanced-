@@ -33,16 +33,11 @@
 #wallet #records{padding:10px 14px}#wallet #records summary{margin:0}
 @media(max-width:850px){#walletGrid{grid-template-columns:1fr;gap:8px}#walletGrid section{padding:12px}#walletGrid .walletBalance{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px}#walletGrid .walletBalance h2{flex-basis:100%;margin:0}#walletGrid dl div{padding:0 7px}}
 @media(max-width:520px){#walletGrid dl{display:block}#walletGrid dl div{display:flex;align-items:baseline;justify-content:space-between;border:0;padding:5px 0}#walletGrid dd{text-align:right;margin:0}#walletGrid h2{margin-bottom:5px}#walletGrid dd small{margin:0}#wallet .walletTop{gap:6px}#walletTop button{padding:7px}}
-
-.options{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin:15px 0}
-#wallet .options input{display:block;width:100%;margin-top:5px}#wallet #hasAccount{width:auto}#settings button{margin-top:12px}
-#settings,#records{padding:12px 14px}#wallet summary{margin:0}#walletLog div{padding:6px 0;border-bottom:1px solid #41324e}
-#play{background:#b998ff;color:#191126}#wallet{border-color:#7656a3}#status{max-width:100%}
 </style></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>THE WINDOW GAME &nbsp; / &nbsp; <b class="y">ROUND SIMULATOR · FAKE SOL</b></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
-<div class="row walletTop" id="walletTop"><b class="cap">Simulated wallet</b><span id="funds" class="v"></span>
-<button id="refresh">Refresh</button><button id="restore">Restore snapshot</button></div>
+<div class="row walletTop" id="walletTop"><b class="cap">VBoy wallet</b><span id="funds" class="v"></span>
+<button id="refresh" hidden>Refresh</button><button id="lock" hidden>Lock</button></div>
 <div id="walletGrid" hidden>
 <section class="walletBalance"><h2>Wallet balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small></section>
 <section><h2>Current game</h2><dl>
@@ -50,25 +45,11 @@
 <div><dt>Sale proceeds</dt><dd><span id="receivedUSD">—</span><small id="receivedSOL"></small></dd></div>
 <div><dt>Net earned</dt><dd><span id="netUSD">—</span><small id="netSOL"></small></dd></div>
 </dl></section></div>
-<small id="walletStatus" role="status">Loading the simulator…</small>
-<small id="route"></small>
-<details id="settings"><summary>Simulation settings</summary>
-<div class="options">
-<label>Fake SOL balance<input id="fakeBalance" type="number" step="0.000000001" min="0" inputmode="decimal"></label>
-<label>Swap fee (%)<input id="swapFee" type="number" min="0" max="99" step="0.01" value="0.25"></label>
-<label>Network fee (SOL)<input id="networkFee" type="number" min="0" step="0.000000001" value="0.000005"></label>
-<label>Extra slippage (%)<input id="slip" type="number" min="0" max="99" step="0.01" value="0"></label>
-<label>Account rent (SOL)<input id="rent" type="number" min="0" step="0.000000001" value="0.00203928"></label>
-<label>Slippage limit (%)<input id="tolerance" type="number" min="0" max="100" step="0.01" value="1"></label>
-</div>
-<label><input type="checkbox" id="hasAccount"> Token account already exists</label>
-<small id="estimate"></small>
-<small>These are editable estimates. Price impact uses half the displayed pool liquidity as the estimated USD value of each reserve. With no liquidity data only extra slippage applies. Rent is charged once if a new account is needed.</small>
-<button id="newGame">Apply balance &amp; reset game</button><small id="settingsError" class="r" role="alert"></small>
-</details>
-<details id="records"><summary>Wallet history</summary><div id="walletLog"></div></details>
+<small id="walletStatus" role="status">Loading VBA session…</small>
+<small id="route">SOL → token → SOL · Pump.fun and PumpSwap</small>
+<details id="records" hidden><summary>Wallet history</summary><div id="walletLog"></div></details>
 </section>
-
+<dialog id="review"><b id="orderTitle" class="big"></b><p id="terms"></p><div class="pair"><button id="cancelOrder">Cancel</button><button id="approve">Approve</button></div></dialog>
 <form class="card" id="selectCoin">
 <label class="cap" for="coin">Solana mint</label>
 <input id="coin" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste token mint address">
@@ -98,7 +79,7 @@
 <div class="row"><span class="cap" id="clockLabel">Window clock</span><b class="big y" id="clock">05:00</b></div>
 <hr><div class="row"><small id="goalLabel">Movement toward goal</small><b id="progress">—</b></div>
 <div class="track"><div id="bar"></div></div><div class="row"><small>0%</small><small id="percent"></small><small id="scale">0.25%</small></div><hr>
-<div class="row"><small>Fake SOL</small><b id="cash">—</b></div>
+<div class="row"><small>Wallet SOL</small><b id="cash">—</b></div>
 <div class="row sp"><small>Next buy</small><b id="nextSol">—</b></div>
 <div class="row sp"><small>Realized total</small><b id="banked">—</b></div>
 <div class="row sp"><small>Position</small><b id="stake">—</b></div>
@@ -116,11 +97,11 @@
 <small id="closedStats" style="display:block;margin:10px 0"></small>
 <div class="pair"><button type="button" disabled id="report">View / print report</button><button type="button" disabled id="csv">Export CSV</button></div><div class="scroll"><table><thead><tr><th>Round</th><th>Opening</th><th>Finish</th><th>Switches</th><th>Time</th><th>Net</th></tr></thead><tbody id="hist"></tbody></table></div></div>
 <details><summary>Watcher settings</summary><div class="fields">
-<label>Costs from simulation settings<input type="number" min="0" max="1" step=".01" hidden id="fee" value="0"></label></div>
-<small>The watcher tracks a dip from the running high and buys on a confirmed rebound. RIDE and its five-minute clock start at BUY. Each new swap during RIDE gets five votes. Reaching +0.25%, falling one goal distance from the ride high and a confirmed downturn each add 20% for YES. Time and velocity each add 20% for NO on the same check of whether all selected rounds have closed. A score above 50% requests a sale quote. A confirmed sale returns to WAIT. Below 50% holds. Five-minute reviews and dynamic intervals continue. Use Play to start or resume with fake SOL. With Watcher off you can buy and sell manually. The next round compounds simulated proceeds. Restore snapshot returns to the original copy.</small></details>
+<label>Network fees from quotes<input type="number" min="0" max="1" step=".01" hidden id="fee" value="0"></label></div>
+<small>The watcher tracks a dip from the running high and buys on a confirmed rebound. RIDE and its five-minute clock start at BUY. Each new swap during RIDE gets five votes. Reaching +0.25%, falling one goal distance from the ride high and a confirmed downturn each add 20% for YES. Time and velocity each add 20% for NO on the same check of whether all selected rounds have closed. A score above 50% requests a sale quote. A confirmed sale returns to WAIT. Below 50% holds. Five-minute reviews and dynamic intervals continue. The simulator uses the current VBA session and real quotes with fake SOL. Keep the original VBA tab open and unlocked. Quotes are not confirmed fills.</small></details>
 <details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, using the latest available batch. Provider data may be delayed. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. After a feed gap, an unfinished game continues automatically on the first fresh swap. The watcher evaluates that price with the original entry. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
 <footer>THE WINDOW GAME &nbsp; / &nbsp; <span id="footPair"></span></footer></main>
 <script src="../assets/vhouse-market-data.js?v=sol1"></script>
-<script src="simulator.js?v=sim1"></script>
-<script src="../assets/window.js?v=sim1"></script></body></html>
+<script src="simulator.js?v=sim2"></script>
+<script src="../assets/window.js?v=sim2"></script></body></html>
 

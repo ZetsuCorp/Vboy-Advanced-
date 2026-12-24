@@ -1,4 +1,4 @@
-// One-use handoff to a separate, same-origin tab. No wallet credentials or order objects.
+// Snapshot and read-only quote handoff to a separate, same-origin tab. No wallet credentials or order objects.
 (()=>{
  const link=$('practice');
  function prepare(){
@@ -6,7 +6,7 @@
   const channel=new BroadcastChannel('vba-snapshot-'+key);
   const wallet=broker.copyState();
   const copy=structuredClone({
-   mint,wallet,at:Date.now(),inFlight:broker.busy,watch:watching(),
+   mint,wallet,at:Date.now(),active,paused,recovering,inFlight:broker.busy,watch:watching(),
    usd:amountInput.value,sol:$('solAmount').value,rounds:roundInput.value,
    fields:Object.fromEntries(['selection','pairName','poolInfo','footPair','market','range'].map(id=>[id,$(id).textContent])),
    logo:$('logo').getAttribute('src'),history:wallet?Array.from($('walletLog').children,a=>a.textContent):[],
@@ -14,18 +14,26 @@
   });
   link.href='window-game/?mint='+encodeURIComponent(mint)+'#'+key;
   const timer=setTimeout(()=>channel.close(),30000);
+  let joined=false,quoting=false;
   channel.onmessage=async e=>{
-   if(e.data!=='ready')return;
-   channel.onmessage=null;
-   copy.waitHistory=!!wallet&&!copy.history.length;
-   channel.postMessage(copy);
-   if(copy.waitHistory){
-    try{
-     const records=await broker.copyHistory();
-     channel.postMessage({records});
-    }catch{try{channel.postMessage({records:['History unavailable']})}catch{}}
+   const msg=e.data;
+   if(msg==='ready'&&!joined){
+    clearTimeout(timer);joined=true;
+    copy.waitHistory=!!wallet&&!copy.history.length;
+    channel.postMessage(copy);
+    if(copy.waitHistory){
+     const records=await broker.copyHistory().catch(()=>['History unavailable']);
+     channel.postMessage({records})
+    }
+    return
    }
-   clearTimeout(timer);channel.close()
+   if(!joined||!wallet||msg?.type!=='quote'||typeof msg.id!=='string'||quoting)return;
+   quoting=true;
+   try{
+    const quote=await broker.simulationQuote(msg.side,msg.mint,msg.amount);
+    channel.postMessage({id:msg.id,quote})
+   }catch(e){channel.postMessage({id:msg.id,error:e.message})}
+   finally{quoting=false}
   }
  }
  link.addEventListener('click',prepare);

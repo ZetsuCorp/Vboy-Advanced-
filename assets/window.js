@@ -149,7 +149,7 @@ function marketSetup(){
   if(code===mint&&pool)return;
   if(broker.busy||units){put('inputError','Finish the current order or position before changing tokens.');return}
   if((position||rows.length)&&!confirm('Load another token and reset this window?')){$('coin').value=mint;return}
-  if(simulated)broker.beforeLoad();
+  if(simulated&&!broker.beforeLoad(code))return;
   location.search='?mint='+encodeURIComponent(code)
  };
  if(pool)return;
@@ -302,7 +302,7 @@ function reportHTML(){
  return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Window report · '+esc(coin)+'</title>'+
  '<style>body{font:14px/1.45 system-ui;color:#211733;margin:4%;max-width:1100px;overflow-wrap:anywhere}h1,h2{margin-bottom:4px;color:#542a8d}button{float:right;background:#542a8d;color:white;border:0;border-radius:8px;padding:12px;cursor:pointer}table{border-collapse:collapse;font:12px/1.4 system-ui;font-variant-numeric:tabular-nums;width:100%}td,th{border-bottom:1px solid #e1dbea;text-align:right;padding:6px}th{color:#542a8d}tr{break-inside:avoid}h2{break-after:avoid}small{display:block}section{overflow:auto} @media print{button{display:none}body{margin:0;font-size:10pt}section{overflow:visible}table{font-size:8pt}td,th{padding:4px} @page{size:landscape;margin:12mm}}</style>'+
  '<button onclick="window.print()">Print / Save PDF</button><b>THE WINDOW GAME · VBOY ADVANCED · '+(simulated?'SIMULATION · FAKE SOL':'WALLET')+'</b><h1>'+esc(coin)+' · Window report</h1>'+
- '<small>'+esc(venue)+' · Solana · '+(simulated?'Simulator · estimated fills':'VBoy wallet')+' · provider timestamps · '+stamp+'<br>Mint '+esc(mint)+'<br>Pool '+esc(pool)+'</small>'+
+ '<small>'+esc(venue)+' · Solana · '+(simulated?'Simulator · quoted fills':'VBoy wallet')+' · provider timestamps · '+stamp+'<br>Mint '+esc(mint)+'<br>Pool '+esc(pool)+'</small>'+
  '<h2>'+rows.length+' / '+roundLimit+' closed · '+clock(total)+' in play</h2>'+summaryLine()+
  '<p>Starting balance $'+startingAmount.toFixed(4)+' · Current $'+(cap+mark).toFixed(4)+' · Fees $'+fees.toFixed(4)+' · '+s.sw+' switches in closed rounds · '+goalText(cap+mark-startingAmount)+'</p>'+
  (position?'<p>Round '+(rows.length+1)+' open · '+(dir===1?'BUY':'SOL')+' · '+switches+' switches · Realized '+money(realized)+' · Open '+money(mark)+'</p>':'')+

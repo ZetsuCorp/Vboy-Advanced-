@@ -311,7 +311,7 @@ const broker=(()=>{
  function copyState(){
   if(!unlocked()||!account)return null;
   return structuredClone({balance:account.balances.SOL,address:$('funds').textContent,
-   ownsToken:Number(account.balances[mint])>0,rate,displayRate,allocation,solEntry,game,lastOverhead})
+   rawHeld,decimals,overhead:run?.overhead,rate,displayRate,allocation,solEntry,game,lastOverhead})
  }
  async function copyHistory(){
   if(!unlocked()||!account)return [];
@@ -321,5 +321,19 @@ const broker=(()=>{
    row.success?row.details?.type||'Confirmed':'Failed',row.details?.tokenChanges?.map(t=>t.amount+' '+t.symbol).join(' '),
    row.signature.slice(0,12)+'…'+row.signature.slice(-6)].join(' · '));
  }
- return {copyState,copyHistory,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
+ // This bridge only requests quotes. Never forward a transaction or approval proof.
+ async function simulationQuote(side,target,amount){
+  check(unlocked()&&account,'Unlock the original VBA wallet to request quotes.');
+  check(validMint(target)&&target!==market.assets[0].mint&&uint(amount)&&amount.length<=20&&BigInt(amount)>0n,'Invalid quote request.');
+  check(side==='buy'||side==='sell','Quotes only.');
+  const buying=side==='buy';
+  const q=await call(buying?'vboy-advanced-quote':'vboy-simulator-sale-quote',
+   buying?{action:'quote',mint:target,lamports:amount}:{action:'quote',mint:target,inputTokenRaw:amount});
+  check(unlocked()&&q.wallet===owner&&q.mint===target&&q.token===target,'Wallet or mint mismatch.');
+  const fields=['mint','token','route','tokenDecimals','networkFeeLamports','slippagePercent','expiresAt',
+   'inputLamports','expectedTokenRaw','solLimitLamports','maxWalletDebitLamports','accountRentLamports','estimatedWalletDebitLamports',
+   'inputTokenRaw','expectedSolLamports','minSolLamports'];
+  return Object.fromEntries(fields.map(k=>[k,q[k]]))
+ }
+ return {copyState,copyHistory,simulationQuote,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
 })();
