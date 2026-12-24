@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id),put=(id,s,c)=>{let e=$(id);e.textContent=s;if(c!==undefined)e.className=c},col=n=>n>0?'g':n<0?'r':'y',money=n=>(n<0?'−':n>0?'+':'')+'$'+Math.abs(n).toFixed(4),pct=n=>(n>0?'+':'')+n.toFixed(3)+'%',side=d=>d===1?'BUY':'SELL',clock=t=>Math.floor(t/60).toString().padStart(2,'0')+':'+Math.floor(t%60).toString().padStart(2,'0');
 const api='https://api.geckoterminal.com/api/v2/networks/solana/',zone='America/Detroit',dayKey=t=>new Date(t).toLocaleDateString('en-US',{timeZone:zone});
+const simulated=broker.simulated===true;
 const mint=(new URLSearchParams(location.search).get('mint')||'').trim();
 let coin='Token',pool='',leg='',venue='',feedNote='Paste a Solana mint address and press Load.',historyNote='',historyRetry=0;
 let quote=null,opening=0,dateKey='',series=[],daily=[],moves=[],price=0,delta=0,fetching=false,historyBusy=false,historyStamp=0;
@@ -28,7 +29,7 @@ function normalize(row){
 }
 // A response can omit the last ID or arrive out of order. Join batches by
 // any shared swap, retaining disconnected batches until they overlap or age out.
-let segments=[];
+let segments=[],poolLiquidity=0;
 function linkBatch(batch,cutoff){
  const ids=new Set(batch.map(q=>q.key)),keep=[];
  let first=batch[0].time,last=batch.at(-1).time;
@@ -128,10 +129,11 @@ async function resolveMint(){
   if(!x){feedNote='No indexed Solana pool for this mint. Check the address.';return}
   const t=r.included?.find(x=>x.id===id)?.attributes||{},a=x.attributes;
   coin=t.symbol||mint.slice(0,6);venue=x.relationships.dex.data.id;leg=sideOf(x);pool=a.address;
-  document.title='VBoy Advanced · '+coin;
+  document.title=(simulated?'Round simulator · ':'VBoy Advanced · ')+coin;
   put('market',coin+' / USD');put('pairName',a.name);put('footPair',coin+' · Solana');
   put('selection',[t.name||coin,a.name,venue,'Solana'].join(' · '));
   const liquidity=Number(a.reserve_in_usd),usd=Number(a[leg+'_token_price_usd']);
+  poolLiquidity=liquidity;
   put('poolInfo',[usd>0?'Pool quote $'+fmt(usd):'',liquidity>0?'Liquidity $'+Math.round(liquidity).toLocaleString('en-US'):''].filter(Boolean).join(' · '));
   $('tradesLink').href='https://www.geckoterminal.com/solana/pools/'+pool;
   if(/^https:\/\//i.test(t.image_url)){const img=$('logo');img.onload=()=>img.hidden=false;img.src=t.image_url}
@@ -147,12 +149,14 @@ function marketSetup(){
   if(code===mint&&pool)return;
   if(broker.busy||units){put('inputError','Finish the current order or position before changing tokens.');return}
   if((position||rows.length)&&!confirm('Load another token and reset this window?')){$('coin').value=mint;return}
+  if(simulated)broker.beforeLoad();
   location.search='?mint='+encodeURIComponent(code)
  };
+ if(pool)return;
  if(validMint(mint)){feedNote='Looking up this Solana mint…';resolveMint()}
  else if(mint)feedNote='Invalid Solana mint address.'
 }
-const roundInput=$('roundLimit'),roundKey='window-game.total-rounds';
+const roundInput=$('roundLimit'),roundKey=simulated?'sim.total-rounds':'window-game.total-rounds';
 let roundLimit=20;
 function validRounds(value){
  const n=Number(value);
@@ -182,7 +186,7 @@ $('extend').onclick=()=>{
  render()
 };
 const amountInput=$('startingAmount');
-const amountKey='vboy-advanced.starting-usd';
+const amountKey=simulated?'sim.starting-usd':'vboy-advanced.starting-usd';
 function parseAmount(value){
  const n=Number(value);
  return /^([0-9]+([.][0-9]{0,4})?|[.][0-9]{1,4})$/.test(String(value))&&n>0&&Number.isSafeInteger(Math.round(n*10000))?n:null
@@ -280,7 +284,7 @@ function csvCell(x){
 function reportCSV(){
  const {events,stamp}=snapshot();
  if(!events.length)return '';
- const metadata={mint,pool,venue,starting_balance_usd:startingAmount,total_rounds:roundLimit,symbol:coin,started_utc:startedAt,exported_utc:stamp};
+ const metadata={...(simulated?broker.metadata():{}),mint,pool,venue,starting_balance_usd:startingAmount,total_rounds:roundLimit,symbol:coin,started_utc:startedAt,exported_utc:stamp};
  const lines=[Object.keys(metadata).concat(Object.keys(events[0])).join(',')];
  for(const e of events)lines.push(Object.values(metadata).concat(Object.values(e)).map(csvCell).join(','));
  return lines.join('\r\n')
@@ -297,8 +301,8 @@ function reportHTML(){
  const mark=units?units*price-stake:0;
  return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Window report · '+esc(coin)+'</title>'+
  '<style>body{font:14px/1.45 system-ui;color:#211733;margin:4%;max-width:1100px;overflow-wrap:anywhere}h1,h2{margin-bottom:4px;color:#542a8d}button{float:right;background:#542a8d;color:white;border:0;border-radius:8px;padding:12px;cursor:pointer}table{border-collapse:collapse;font:12px/1.4 system-ui;font-variant-numeric:tabular-nums;width:100%}td,th{border-bottom:1px solid #e1dbea;text-align:right;padding:6px}th{color:#542a8d}tr{break-inside:avoid}h2{break-after:avoid}small{display:block}section{overflow:auto} @media print{button{display:none}body{margin:0;font-size:10pt}section{overflow:visible}table{font-size:8pt}td,th{padding:4px} @page{size:landscape;margin:12mm}}</style>'+
- '<button onclick="window.print()">Print / Save PDF</button><b>THE WINDOW GAME · VBOY ADVANCED · WALLET</b><h1>'+esc(coin)+' · Window report</h1>'+
- '<small>'+esc(venue)+' · Solana · VBoy wallet · provider timestamps · '+stamp+'<br>Mint '+esc(mint)+'<br>Pool '+esc(pool)+'</small>'+
+ '<button onclick="window.print()">Print / Save PDF</button><b>THE WINDOW GAME · VBOY ADVANCED · '+(simulated?'SIMULATION · FAKE SOL':'WALLET')+'</b><h1>'+esc(coin)+' · Window report</h1>'+
+ '<small>'+esc(venue)+' · Solana · '+(simulated?'Simulator · estimated fills':'VBoy wallet')+' · provider timestamps · '+stamp+'<br>Mint '+esc(mint)+'<br>Pool '+esc(pool)+'</small>'+
  '<h2>'+rows.length+' / '+roundLimit+' closed · '+clock(total)+' in play</h2>'+summaryLine()+
  '<p>Starting balance $'+startingAmount.toFixed(4)+' · Current $'+(cap+mark).toFixed(4)+' · Fees $'+fees.toFixed(4)+' · '+s.sw+' switches in closed rounds · '+goalText(cap+mark-startingAmount)+'</p>'+
  (position?'<p>Round '+(rows.length+1)+' open · '+(dir===1?'BUY':'SOL')+' · '+switches+' switches · Realized '+money(realized)+' · Open '+money(mark)+'</p>':'')+
@@ -310,7 +314,7 @@ function reportHTML(){
 function exportReport(csv){
  const url=URL.createObjectURL(new Blob([csv?reportCSV():reportHTML()],{type:csv?'text/csv;charset=utf-8':'text/html;charset=utf-8'}));
  const a=document.createElement('a');a.href=url;
- if(csv)a.download='Window-'+mint.slice(0,8)+'-'+Date.now()+'.csv';
+ if(csv)a.download=(simulated?'Simulation-':'Window-')+mint.slice(0,8)+'-'+Date.now()+'.csv';
  else{a.target='_blank';a.rel='noopener'}
  a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)
 }
@@ -505,7 +509,7 @@ $('play').onclick=()=>{
  }
  render()
 };
-$('reset').onclick=()=>{if(units||broker.busy)return;if(!position||confirm('Reset this window and clear its results?'))reset()};
+$('reset').onclick=()=>{if((units&&!simulated)||broker.busy)return;if(!position||confirm('Reset this window and clear its results?'))reset()};
 function graph(id,a,mini){
  const c=$(id),g=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,k=devicePixelRatio||1;
  c.width=w*k;c.height=h*k;g.scale(k,k);g.font='11px system-ui';
@@ -533,7 +537,7 @@ function render(){
  $('report').disabled=$('csv').disabled=!journal.length;
  put('closedStats',journal.length?summaryLine():'Reports are available after Play. Export before resetting or refreshing.');
  const ok=ready(),n=rows.length,d=position?dir:pick||(ok?call():0),ref=dir<0?high:entry,p=position?dir*(price-ref)/ref:0,f=units?units*price-stake:0,e=cap+f-startingAmount;
- put('status',live()?'● Solana · wallet':!mint?'Solana':pool?'Solana · Waiting':'Solana · Mint lookup','tag '+(live()?'g':'y'));
+ put('status',live()?(simulated?'● Live prices · Fake SOL':'● Solana · wallet'):!mint?'Solana':pool?'Solana · Waiting':'Solana · Mint lookup','tag '+(live()?'g':'y'));
  put('balance',invalidAmount?'—':'$'+(cap+f).toFixed(4));put('goalDelta',goalText(e));put('earned',money(e),'big '+col(e));put('rounds',n+' / '+(invalidRounds?'—':roundLimit));put('wins',rows.filter(r=>r.net>0).length+' profitable');put('total',clock(total));
  put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');put('change',price?pct(delta):'—','big '+col(delta));
  put('stamp',quote?'Latest swap · '+new Date(quote.time).toLocaleTimeString('en-US',{timeZone:zone})+' ET':'Waiting for a timestamped trade');
@@ -600,5 +604,10 @@ function update(){
  render()
 }
 let lastHistoryTry=Date.now();
-broker.init();marketSetup();reset();setInterval(update,1000);window.addEventListener('resize',render);
+function bootWindow(){
+ broker.init();
+ if(simulated){reset();broker.restore();marketSetup()}else{marketSetup();reset()}
+ setInterval(update,1000);window.addEventListener('resize',render)
+}
+if(simulated)broker.receive(bootWindow);else bootWindow();
 

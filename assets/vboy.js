@@ -307,5 +307,19 @@ const broker=(()=>{
   }catch(e){if(!pending)endRun();message(e.message+(pending&&!pending.signature?' Check wallet history. Submission status unknown.':''))}
   finally{busy=false;render()}
  }
- return {init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
+ // Allow-list only public display data and game amounts. Never export credentials or quotes.
+ function copyState(){
+  if(!unlocked()||!account)return null;
+  return structuredClone({balance:account.balances.SOL,address:$('funds').textContent,
+   ownsToken:Number(account.balances[mint])>0,rate,displayRate,allocation,solEntry,game,lastOverhead})
+ }
+ async function copyHistory(){
+  if(!unlocked()||!account)return [];
+  const data=await call(wallet,{action:'history'});
+  if(!unlocked()||data.address!==owner||!Array.isArray(data.history))return [];
+  return data.history.map(row=>[row.blockTime?new Date(row.blockTime*1000).toLocaleString():'',
+   row.success?row.details?.type||'Confirmed':'Failed',row.details?.tokenChanges?.map(t=>t.amount+' '+t.symbol).join(' '),
+   row.signature.slice(0,12)+'…'+row.signature.slice(-6)].join(' · '));
+ }
+ return {copyState,copyHistory,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
 })();

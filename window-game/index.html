@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The Window Game · Spot</title>
+<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'unsafe-hashes' 'sha256-MguIPR6qNR8D3B+eAlK+bIRTZe8t3wkOY4B/56Me9FU='; style-src 'unsafe-inline'; connect-src https://api.geckoterminal.com https://api.dexscreener.com; img-src https: data:; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VBoy Advanced · Round simulator</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#0c0913;color:#f5efff;font:14px system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1070px;margin:auto;padding:24px 18px}header,.row,.pair{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{margin:0 0 22px}h1{font-size:26px;letter-spacing:-1px;margin:0}small,summary,label{font-size:12px;color:#b6aacb}small{line-height:1.6}.tag{background:#271d38;padding:8px 13px;border:1px solid #493657;border-radius:22px;font-size:12px}.g{color:#63efba}.r{color:#ff8099}.y{color:#f4cb83}.v,a{color:#c4a3ff}.card,details{background:#171220;border:1px solid #352943;border-radius:15px;padding:18px;min-width:0}.stats,.grid,.fields{display:grid;gap:12px;margin-bottom:12px}.stats{grid-template-columns:repeat(4,1fr)}.grid{grid-template-columns:1.65fr 1fr}.fields{grid-template-columns:repeat(3,1fr);margin:16px 0}.cap{font-size:10px;text-transform:uppercase;letter-spacing:1.5px;color:#b0a1c4;font-weight:650}.big{font-size:clamp(21px,3vw,27px);font-weight:680;letter-spacing:-.9px;margin:6px 0}#price,#side{font-size:32px}hr{border:none;border-top:1px solid #362b43;margin:16px 0}canvas{display:block;width:100%;height:205px;margin:12px 0}#day{height:72px}.box{background:linear-gradient(120deg,#302243,#21182e);border:1px solid #463456;border-radius:11px;margin:15px 0;padding:14px}.pair{flex-wrap:nowrap;margin-top:12px}.pair>*{flex:1}button,input{background:#2b203c;border:1px solid #513d6b;color:inherit;padding:12px;border-radius:9px;font:inherit;min-width:0}button,summary{cursor:pointer}button{font-weight:650}button:hover{filter:brightness(1.2)}button:disabled{opacity:.45;cursor:default}input[type=number]{width:100%;margin-top:6px}input[type=checkbox]{accent-color:#bc95ff;vertical-align:middle}#play{background:#bc98ff;color:#1d102d}#buy{background:#12382e;border-color:#225b49}#sell{background:#42212f;border-color:#79384b}.track{height:7px;background:#332743;border-radius:10px;overflow:hidden;margin:12px 0}.track div{height:100%;width:0;background:#efc77c}#moves,#slots{display:grid;gap:5px;margin:13px 0;grid-template-columns:repeat(12,1fr)}#slots{grid-template-columns:repeat(20,1fr)}.tile{display:grid;place-items:center;border-radius:6px;background:#292037;height:33px;font-size:12px;color:#ab9aba}.tile.g{background:#15392e;color:#63efba}.tile.r{background:#42202e;color:#ff8099}.tile.v{box-shadow:inset 0 0 0 1px #c4a3ff;color:white}#moves .tile{font-size:17px}#note{background:#241a32;border-radius:9px;padding:12px;margin-top:15px;color:#dbc9f5;line-height:1.55}.scroll{overflow:auto;max-height:300px}table{border-collapse:collapse;width:100%;white-space:nowrap;margin-top:10px}td,th{text-align:right;border-bottom:1px solid #322741;padding:11px 6px;font-size:12px}td:first-child,th:first-child{text-align:left}th{color:#ad9cc3}details{margin-top:12px;line-height:1.6}summary{color:#d7bcff;font-size:14px}footer{text-align:center;color:#a492be;font-size:11px;padding:20px 0}.sp{margin-top:12px}
 @media(max-width:715px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}#slots{grid-template-columns:repeat(10,1fr)}main{padding:14px 10px}.card,details{padding:13px}.stats,.grid{gap:8px}.fields{gap:5px}h1{font-size:23px}.big{font-size:21px}canvas{height:175px}}
@@ -13,8 +13,62 @@
 #roundError:empty{display:none}#rounds{overflow-wrap:anywhere}#slots{grid-template-columns:repeat(20,minmax(0,1fr))}
 #slots .tile{font-size:12px;min-width:0;overflow:hidden}
 @media(max-width:715px){#slots{grid-template-columns:repeat(10,minmax(0,1fr))}#extend{padding:7px 5px}#roundLimit{font-size:16px;padding:5px 2px}}
+#wallet {margin-bottom:14px;overflow-wrap:anywhere}#wallet button,#wallet input{padding:8px 12px}#wallet input{width:100px}#wallet .row{justify-content:flex-start;margin:0;gap:10px}#wallet small{display:block;margin-top:8px}#wallet [hidden],dialog:not([open]){display:none!important}#wallet summary{margin-top:10px}#walletLog a{display:block;margin:6px 0}dialog{width:min(440px,94vw);border:1px solid #594172;border-radius:16px;background:#191422;color:inherit;padding:22px}dialog::backdrop{background:#090611ce}#terms{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}#approve{background:#b998ff;color:#1a1324}#walletStatus{white-space:pre-line}#choices{margin-top:10px!important}
+#solAmount{flex:1 1 68px;width:0;min-width:55px;margin:0;padding:6px 8px;color:inherit;font-size:16px}.amountRow{margin-top:6px}#walletLog{overflow-wrap:anywhere}#nextSol,#cash{overflow-wrap:anywhere}#route{color:#b998ff} 
+#wallet .walletTop{gap:9px}#funds{margin-right:auto;font-size:13px}
+#wallet .walletTop>b{font-size:12px;color:#e7dbff}
+#walletGrid{display:grid;grid-template-columns:1fr 3fr;gap:14px;margin:16px 0 12px}
+#walletGrid section{min-width:0;padding:16px;border:1px solid #40334e;border-radius:12px;background:#1e182b}
+#walletGrid .walletBalance{background:linear-gradient(120deg,#382751,#241c34);border-color:#574173}
+#walletGrid h2{margin:0 0 13px;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#cabddd}
+#walletGrid dl{margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#walletGrid dl div{padding:0 13px;border-left:1px solid #40344f}
+#walletGrid dl div:first-child{padding-left:0;border:0}
+#walletGrid dl div:last-child{padding-right:0}
+#walletGrid dt{font-size:13px;color:#cec5df}
+#walletGrid dd{margin:4px 0 0;font-size:clamp(17px,2.1vw,23px);font-weight:700}
+#walletGrid small{font-size:12px;font-weight:450;margin-top:4px;color:#c5bbd3}
+#walletUSD{font-size:26px;font-weight:750;display:block;letter-spacing:-.6px}
+#walletGrid #walletSOL{color:#75ecca;font-size:14px}
+#wallet #records{padding:10px 14px}#wallet #records summary{margin:0}
+@media(max-width:850px){#walletGrid{grid-template-columns:1fr;gap:8px}#walletGrid section{padding:12px}#walletGrid .walletBalance{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px}#walletGrid .walletBalance h2{flex-basis:100%;margin:0}#walletGrid dl div{padding:0 7px}}
+@media(max-width:520px){#walletGrid dl{display:block}#walletGrid dl div{display:flex;align-items:baseline;justify-content:space-between;border:0;padding:5px 0}#walletGrid dd{text-align:right;margin:0}#walletGrid h2{margin-bottom:5px}#walletGrid dd small{margin:0}#wallet .walletTop{gap:6px}#walletTop button{padding:7px}}
+
+.options{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin:15px 0}
+#wallet .options input{display:block;width:100%;margin-top:5px}#wallet #hasAccount{width:auto}#settings button{margin-top:12px}
+#settings,#records{padding:12px 14px}#wallet summary{margin:0}#walletLog div{padding:6px 0;border-bottom:1px solid #41324e}
+#play{background:#b998ff;color:#191126}#wallet{border-color:#7656a3}#status{max-width:100%}
 </style></head><body><main>
-<header><div><h1><span class="v">↗↘</span> The Window Game</h1><small>ZETSU R&amp;D &nbsp; / &nbsp; 0.12 &nbsp; · &nbsp; Paper trading</small></div><span class="tag y" id="status">Solana</span></header>
+<header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>THE WINDOW GAME &nbsp; / &nbsp; <b class="y">ROUND SIMULATOR · FAKE SOL</b></small></div><span class="tag y" id="status">Solana</span></header>
+<section id="wallet" class="card">
+<div class="row walletTop" id="walletTop"><b class="cap">Simulated wallet</b><span id="funds" class="v"></span>
+<button id="refresh">Refresh</button><button id="restore">Restore snapshot</button></div>
+<div id="walletGrid" hidden>
+<section class="walletBalance"><h2>Wallet balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small></section>
+<section><h2>Current game</h2><dl>
+<div><dt>Spent</dt><dd><span id="spentUSD">—</span><small id="spentSOL"></small></dd></div>
+<div><dt>Sale proceeds</dt><dd><span id="receivedUSD">—</span><small id="receivedSOL"></small></dd></div>
+<div><dt>Net earned</dt><dd><span id="netUSD">—</span><small id="netSOL"></small></dd></div>
+</dl></section></div>
+<small id="walletStatus" role="status">Loading the simulator…</small>
+<small id="route"></small>
+<details id="settings"><summary>Simulation settings</summary>
+<div class="options">
+<label>Fake SOL balance<input id="fakeBalance" type="number" step="0.000000001" min="0" inputmode="decimal"></label>
+<label>Swap fee (%)<input id="swapFee" type="number" min="0" max="99" step="0.01" value="0.25"></label>
+<label>Network fee (SOL)<input id="networkFee" type="number" min="0" step="0.000000001" value="0.000005"></label>
+<label>Extra slippage (%)<input id="slip" type="number" min="0" max="99" step="0.01" value="0"></label>
+<label>Account rent (SOL)<input id="rent" type="number" min="0" step="0.000000001" value="0.00203928"></label>
+<label>Slippage limit (%)<input id="tolerance" type="number" min="0" max="100" step="0.01" value="1"></label>
+</div>
+<label><input type="checkbox" id="hasAccount"> Token account already exists</label>
+<small id="estimate"></small>
+<small>These are editable estimates. Price impact uses half the displayed pool liquidity as the estimated USD value of each reserve. With no liquidity data only extra slippage applies. Rent is charged once if a new account is needed.</small>
+<button id="newGame">Apply balance &amp; reset game</button><small id="settingsError" class="r" role="alert"></small>
+</details>
+<details id="records"><summary>Wallet history</summary><div id="walletLog"></div></details>
+</section>
+
 <form class="card" id="selectCoin">
 <label class="cap" for="coin">Solana mint</label>
 <input id="coin" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste token mint address">
@@ -23,7 +77,7 @@
 <img id="logo" hidden width="28" height="28" referrerpolicy="no-referrer" alt=""><span id="selection"></span><small id="poolInfo"></small></div>
 </form>
 <div class="stats">
-<div class="card"><div class="cap">Balance</div><div class="big" id="balance">$10.0000</div><label class="amountRow" for="startingAmount">Start ($)<input id="startingAmount" type="number" aria-label="Starting amount in USD" inputmode="decimal" autocomplete="off" required min="0.0001" step="0.0001" value="10"></label><small class="r" role="alert" id="amountError"></small></div>
+<div class="card"><div class="cap">Trade value</div><div class="big" id="balance">$10.0000</div><label class="amountRow" for="startingAmount">USD<input id="startingAmount" type="number" aria-label="Starting amount in USD" inputmode="decimal" autocomplete="off" required min="0.0001" step="0.0001" value="10"></label><label class="amountRow" for="solAmount">SOL<input id="solAmount" placeholder="—" type="number" aria-label="SOL to trade" min="0.000000001" step="0.000000001" inputmode="decimal" autocomplete="off"></label><small class="r" role="alert" id="amountError"></small></div>
 <div class="card"><div class="cap">Earnings</div><div class="big y" id="earned">$0.0000</div><small>Goal +$0.50</small><br><small id="goalDelta"></small></div>
 <div class="card"><div class="cap">Rounds</div><div class="big" id="rounds">0 / 20</div><div class="amountRow"><label for="roundLimit">Total</label><input id="roundLimit" aria-label="Total game rounds" required type="number" inputmode="numeric" autocomplete="off" min="1" step="1" value="20"><button type="button" id="extend" aria-label="Add 20 rounds">+20</button></div><small id="roundError" role="alert" class="r"></small><small id="wins">0 profitable</small></div>
 <div class="card"><div class="cap">Time in play</div><div class="big" id="total">00:00</div><small id="timeGoal">100-minute goal</small></div>
@@ -44,9 +98,10 @@
 <div class="row"><span class="cap" id="clockLabel">Window clock</span><b class="big y" id="clock">05:00</b></div>
 <hr><div class="row"><small id="goalLabel">Movement toward goal</small><b id="progress">—</b></div>
 <div class="track"><div id="bar"></div></div><div class="row"><small>0%</small><small id="percent"></small><small id="scale">0.25%</small></div><hr>
-<div class="row"><small>Available USD</small><b id="cash">—</b></div>
+<div class="row"><small>Fake SOL</small><b id="cash">—</b></div>
+<div class="row sp"><small>Next buy</small><b id="nextSol">—</b></div>
 <div class="row sp"><small>Realized total</small><b id="banked">—</b></div>
-<div class="row sp"><small>Holdings</small><b id="stake">—</b></div>
+<div class="row sp"><small>Position</small><b id="stake">—</b></div>
 <div class="row sp"><small>Open result</small><b id="float">—</b></div>
 <div class="row sp"><small>Realized this round</small><b id="realized">—</b></div>
 <div class="row sp"><small>Round result</small><b id="net">—</b></div>
@@ -61,8 +116,11 @@
 <small id="closedStats" style="display:block;margin:10px 0"></small>
 <div class="pair"><button type="button" disabled id="report">View / print report</button><button type="button" disabled id="csv">Export CSV</button></div><div class="scroll"><table><thead><tr><th>Round</th><th>Opening</th><th>Finish</th><th>Switches</th><th>Time</th><th>Net</th></tr></thead><tbody id="hist"></tbody></table></div></div>
 <details><summary>Watcher settings</summary><div class="fields">
-<label>Fee per side %<input type="number" min="0" max="1" step=".01" id="fee" value="0"></label></div>
-<small>The watcher tracks a dip from the running high and buys on a confirmed rebound. RIDE and its five-minute clock start at BUY. Each new swap during RIDE gets five votes. Reaching +0.25%, falling one goal distance from the ride high and a confirmed downturn each add 20% for YES. Time and velocity each add 20% for NO on the same check of whether all selected rounds have closed. A score above 50% sells at the observed price and returns to WAIT. Below 50% holds. Five-minute reviews and dynamic intervals continue. With Watcher off, use BUY and SELL manually. Each BUY uses the available paper balance. The purchase budget includes the entry fee. Sales deduct the exit fee. No wallet, orders, slippage or funding.</small></details>
-<details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, with a 60-second buffer for cached batches. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. After a feed gap, an unfinished game continues automatically on the first fresh swap. The watcher evaluates that price with the original entry. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
+<label>Costs from simulation settings<input type="number" min="0" max="1" step=".01" hidden id="fee" value="0"></label></div>
+<small>The watcher tracks a dip from the running high and buys on a confirmed rebound. RIDE and its five-minute clock start at BUY. Each new swap during RIDE gets five votes. Reaching +0.25%, falling one goal distance from the ride high and a confirmed downturn each add 20% for YES. Time and velocity each add 20% for NO on the same check of whether all selected rounds have closed. A score above 50% requests a sale quote. A confirmed sale returns to WAIT. Below 50% holds. Five-minute reviews and dynamic intervals continue. Use Play to start or resume with fake SOL. With Watcher off you can buy and sell manually. The next round compounds simulated proceeds. Restore snapshot returns to the original copy.</small></details>
+<details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, using the latest available batch. Provider data may be delayed. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. After a feed gap, an unfinished game continues automatically on the first fresh swap. The watcher evaluates that price with the original entry. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
 <footer>THE WINDOW GAME &nbsp; / &nbsp; <span id="footPair"></span></footer></main>
-<script src="game.js?v=012rounds"></script></body></html>
+<script src="../assets/vhouse-market-data.js?v=sol1"></script>
+<script src="simulator.js?v=sim1"></script>
+<script src="../assets/window.js?v=sim1"></script></body></html>
+
