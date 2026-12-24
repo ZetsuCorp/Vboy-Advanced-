@@ -63,10 +63,9 @@ const broker=(()=>{
  function clearAllocation(){endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  let run=null,lastOverhead=0n;
  function endRun(){run=null}
- function mode(){return run?'Run approved':watching()?'Approve at Play':'Manual'}
+ function mode(){return watching()?'Live SOL · automatic trades':'Manual'}
  function extendRun(){
   if(!run)return true;
-  if(!confirm('Authorize 20 more rounds of automatic SOL trades for '+mint+' under the same spending limits?'))return false;
   run.limit=roundLimit+20;
   return true
  }
@@ -191,7 +190,7 @@ const broker=(()=>{
   };
   $('watch').onchange=()=>{
    endRun();if(watching())pick=0;
-   if(position&&watching()){pause();message('Resume to authorize the watcher.')}
+   if(position&&watching()){pause();message('Resume to start the watcher.')}
    render()
   };
   $('lock').onclick=()=>{lock();render()};
@@ -213,25 +212,13 @@ const broker=(()=>{
    dialog.onclose=()=>{clearTimeout(timer);resolve(dialog.returnValue)}
   })
  }
- // Authorize the run locally. Only a trading signal may request a swap quote.
- async function authorize(){
-  if(busy||checking||pending||!asset||!unlocked()||!account)return false;
+ // Play uses the existing unlocked VBoy session. Only order signals request quotes.
+ function startRun(){
+  if(busy||checking||pending||!asset||!unlocked()||!account||!ready())return false;
   if(!position)allocation=entered();
-  if(!watching()||run)return true;
-  const size=allocation,limit=roundLimit,session=token;
-  busy=true;message('Review the automatic run.');
-  try{
-   const expiresAt=until;
-   const summary=units?'Resume the purchased position.':'Starting amount '+toSOL(size)+'. Wait for a confirmed rebound.';
-   const detail=summary+'\nAutomatic buys and sales through round '+limit+'. No individual prompts. Buys compound confirmed proceeds. Each buy allows up to 1% slippage plus network fees and account rent. The first buy quote sets the maximum extra SOL per buy for this run. Sales must cover the network fee. Pause stops new orders.';
-   const answer=await approve('Start '+coin+' run?',detail,{expiresAt},'Authorize run');
-   check(answer==='approve',answer==='expired'?'Wallet authorization expired. Unlock to continue.':'Run cancelled.');
-   check(ready()&&unlocked()&&session===token&&limit===roundLimit&&size===allocation&&watching(),'Run settings or feed changed. Press Play again.');
-   run={limit,overhead:units?lastOverhead:null,mint,session};
-   message('Watcher authorized through round '+limit+'.');
-   return true
-  }catch(e){message(e.message);if(!position)allocation=null;return false}
-  finally{busy=false;render()}
+  if(!watching())return true;
+  if(!run)run={limit:roundLimit,overhead:units?lastOverhead:null,mint,session:token};
+  return run.session===token&&run.mint===mint&&run.limit===roundLimit
  }
  async function quoteOrder(buying){
   const [b,sol]=await Promise.all([balance(),market.solPrice()]);
@@ -292,7 +279,7 @@ const broker=(()=>{
    const {q,usd,sol,terms}=await quoteOrder(buying);
    check(ready()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
    if(watching()){
-    check(run&&run.session===token&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to authorize this run.');
+    check(run&&run.session===token&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
     check(q.slippagePercent===1,'Unexpected swap tolerance.');
     if(buying){
      const maximum=BigInt(q.maxWalletDebitLamports);
@@ -300,7 +287,7 @@ const broker=(()=>{
      const costs=BigInt(q.networkFeeLamports)+BigInt(q.accountRentLamports);
      check(tradeLimit>0n&&tradeLimit<=(allocation*101n+99n)/100n&&maximum<=tradeLimit+costs,'Quote exceeds the trade limit plus fees and rent.');
      if(run.overhead===null)run.overhead=maximum>allocation?maximum-allocation:0n;
-     check(maximum<=allocation+run.overhead,'Maximum debit exceeds the approved run. Resume to review limits.');
+     check(maximum<=allocation+run.overhead,'Maximum debit exceeds the run limit. Trading paused.');
     }
     else check(BigInt(q.minSolLamports)>BigInt(q.networkFeeLamports),'Sale minimum does not cover its network fee.');
    }else{
@@ -320,5 +307,5 @@ const broker=(()=>{
   }catch(e){if(!pending)endRun();message(e.message+(pending&&!pending.signature?' Check wallet history. Submission status unknown.':''))}
   finally{busy=false;render()}
  }
- return {init,clearAllocation,authorize,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
+ return {init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
 })();

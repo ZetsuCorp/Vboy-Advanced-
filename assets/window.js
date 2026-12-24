@@ -494,12 +494,12 @@ function manual(d){
  render()
 }
 $('buy').onclick=()=>manual(1);$('sell').onclick=()=>manual(-1);
-$('play').onclick=async()=>{
+$('play').onclick=()=>{
  if(broker.busy)return;
  if(active||recovering){advanceClock(Date.now());active=recovering=false;paused=true;observe('Pause','Manual pause');note='Paused. Wallet holdings unchanged.'}
  else if(ready()&&!over&&rows.length<roundLimit){
  if(!position){editRounds();if(!validRounds(roundInput.value))return;editAmount();if(parseAmount(amountInput.value)===null)return}
- if(!await broker.authorize())return;
+ if(!broker.startRun())return;
  price=quote.p;wall=Date.now();gameId=quote.id;active=true;paused=false;
  if(!position){if(watching())pick=0;begin()}else{setBlock();observe('Resume','Fresh interval');note='Resumed at the latest quote.';watch()}
  }
