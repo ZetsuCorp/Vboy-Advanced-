@@ -132,7 +132,8 @@ const broker=(()=>{
   $('refresh').disabled=busy||checking;
   $('refresh').textContent=pending?'Verify order':'Refresh';
   if(!ok||!asset||busy||pending||checking)$('play').disabled=$('buy').disabled=$('sell').disabled=true;
-  if(!units)$('sell').disabled=true;else $('buy').disabled=true;
+  if(watching())$('buy').disabled=$('sell').disabled=true;
+  else if(!units)$('sell').disabled=true;else $('buy').disabled=true;
   $('reset').disabled=!!(busy||pending||units);
   $('coin').disabled=!!(busy||pending||units);
   $('watch').disabled=busy||!!pending;
@@ -189,7 +190,7 @@ const broker=(()=>{
    finally{$('unlockBtn').disabled=false}
   };
   $('watch').onchange=()=>{
-   endRun();
+   endRun();if(watching())pick=0;
    if(position&&watching()){pause();message('Resume to authorize the watcher.')}
    render()
   };
@@ -212,26 +213,21 @@ const broker=(()=>{
    dialog.onclose=()=>{clearTimeout(timer);resolve(dialog.returnValue)}
   })
  }
- // One approval per watcher run. The preview is never submitted as an order.
+ // Authorize the run locally. Only a trading signal may request a swap quote.
  async function authorize(){
   if(busy||checking||pending||!asset||!unlocked()||!account)return false;
   if(!position)allocation=entered();
   if(!watching()||run)return true;
   const size=allocation,limit=roundLimit,session=token;
-  busy=true;message('Preparing wallet limits…');render();
+  busy=true;message('Review the automatic run.');
   try{
-   const {q,terms}=await quoteOrder(!units);
-   check(q.slippagePercent===1,'Unexpected swap tolerance.');
-   const reserve=units?lastOverhead:BigInt(q.maxWalletDebitLamports)-size;
-   const overhead=reserve>0n?reserve:0n;
-   const summary=units?'Resume this position. After sale, reinvest the remaining allocation with up to '+toSOL(overhead)+' extra per buy for slippage, network fees and rent.':
-    'Starting amount '+toSOL(size)+'. Each buy can use the compounded allocation plus up to '+toSOL(overhead)+' for slippage, network fees and rent.';
-   const detail=summary+'\nAutomatic buys and sales through round '+limit+'. No individual prompts. Sales must return more SOL than the network fee. Quotes use 1% slippage. Prices may change. Pause stops new orders.\n\nPreview only\n'+terms;
-   message('Review the automatic run.');
-   const answer=await approve('Start '+coin+' run?',detail,q,'Authorize run');
-   check(answer==='approve',answer==='expired'?'Preview expired. Press Play again.':'Run cancelled.');
-   check(ready()&&unlocked()&&session===token&&limit===roundLimit&&size===allocation&&Date.now()<q.expiresAt,'Run settings or feed changed. Press Play again.');
-   run={limit,overhead,mint,session};
+   const expiresAt=until;
+   const summary=units?'Resume the purchased position.':'Starting amount '+toSOL(size)+'. Wait for a confirmed rebound.';
+   const detail=summary+'\nAutomatic buys and sales through round '+limit+'. No individual prompts. Buys compound confirmed proceeds. Each buy allows up to 1% slippage plus network fees and account rent. The first buy quote sets the maximum extra SOL per buy for this run. Sales must cover the network fee. Pause stops new orders.';
+   const answer=await approve('Start '+coin+' run?',detail,{expiresAt},'Authorize run');
+   check(answer==='approve',answer==='expired'?'Wallet authorization expired. Unlock to continue.':'Run cancelled.');
+   check(ready()&&unlocked()&&session===token&&limit===roundLimit&&size===allocation&&watching(),'Run settings or feed changed. Press Play again.');
+   run={limit,overhead:units?lastOverhead:null,mint,session};
    message('Watcher authorized through round '+limit+'.');
    return true
   }catch(e){message(e.message);if(!position)allocation=null;return false}
@@ -298,7 +294,14 @@ const broker=(()=>{
    if(watching()){
     check(run&&run.session===token&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to authorize this run.');
     check(q.slippagePercent===1,'Unexpected swap tolerance.');
-    if(buying)check(BigInt(q.maxWalletDebitLamports)<=allocation+run.overhead,'Maximum debit exceeds the approved run. Resume to review limits.');
+    if(buying){
+     const maximum=BigInt(q.maxWalletDebitLamports);
+     const tradeLimit=BigInt(q.solLimitLamports);
+     const costs=BigInt(q.networkFeeLamports)+BigInt(q.accountRentLamports);
+     check(tradeLimit>0n&&tradeLimit<=(allocation*101n+99n)/100n&&maximum<=tradeLimit+costs,'Quote exceeds the trade limit plus fees and rent.');
+     if(run.overhead===null)run.overhead=maximum>allocation?maximum-allocation:0n;
+     check(maximum<=allocation+run.overhead,'Maximum debit exceeds the approved run. Resume to review limits.');
+    }
     else check(BigInt(q.minSolLamports)>BigInt(q.networkFeeLamports),'Sale minimum does not cover its network fee.');
    }else{
     const result=await approve((buying?'Buy ':'Sell ')+coin,reason+'\n'+terms,q);

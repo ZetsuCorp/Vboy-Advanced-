@@ -392,7 +392,7 @@ function begin(){
  waiting=peakAt=0;reviewAt=300;elapsed=0;switches=realized=0;position=true;entry=price;dir=first=call();startLeg();decision='';
  if(watching()&&!pick&&!rows.length&&price<opening){
   high=Math.max(price,...tape.slice(-Math.max(1,Math.round(tape.length/20))).map(q=>q.p));
-  capturing=price<high
+  // Start in WAIT. The next observed swap can open CAPTURE.
  }
  why=dir===1?'Riding '+coin+' from purchase.':'Holding SOL. Waiting to buy '+coin+'.';
  setBlock();
@@ -487,7 +487,7 @@ function confirmedSale(reason,vote,fill){
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 function manual(d){
- if(!ready()||over)return;
+ if(watching()||!ready()||over)return;
  if(!position&&d<0)return;
  if(!position){pick=d;note='Opening choice saved. Press Play.'}
  else if(active&&dir!==d){advanceClock(Date.now());price=quote.p;if(d<0)finishSale('Manual');else enterRide('Manual')}
@@ -501,7 +501,7 @@ $('play').onclick=async()=>{
  if(!position){editRounds();if(!validRounds(roundInput.value))return;editAmount();if(parseAmount(amountInput.value)===null)return}
  if(!await broker.authorize())return;
  price=quote.p;wall=Date.now();gameId=quote.id;active=true;paused=false;
- if(!position){begin()}else{setBlock();observe('Resume','Fresh interval');note='Resumed at the latest quote.';watch()}
+ if(!position){if(watching())pick=0;begin()}else{setBlock();observe('Resume','Fresh interval');note='Resumed at the latest quote.';watch()}
  }
  render()
 };
