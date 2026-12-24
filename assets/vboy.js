@@ -60,8 +60,16 @@ const broker=(()=>{
   put('netUSD',dollars(earned),earned?col(earned):'');
   put('netSOL',sol(game.received-game.closedCost));
  }
- function clearAllocation(){game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
- function startAllocation(){allocation=entered()}
+ function clearAllocation(){endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
+ let run=null,lastOverhead=0n;
+ function endRun(){run=null}
+ function mode(){return run?'Run approved':watching()?'Approve at Play':'Manual'}
+ function extendRun(){
+  if(!run)return true;
+  if(!confirm('Authorize 20 more rounds of automatic SOL trades for '+mint+' under the same spending limits?'))return false;
+  run.limit=roundLimit+20;
+  return true
+ }
  const unlocked=()=>!!token&&until>Date.now();
  const message=(s)=>put('walletStatus',s);
  const check=(v,s)=>{if(!v)throw Error(s)};
@@ -108,6 +116,7 @@ const broker=(()=>{
   active=recovering=false;paused=!!position;
  }
  function lock(){
+  endRun();
   if($('review').open)$('review').close('cancel');
   pause();token='';until=0;account=null;put('funds','');$('walletLog').replaceChildren();
   displayRate=0;displayWallet(false);
@@ -127,6 +136,9 @@ const broker=(()=>{
   $('reset').disabled=!!(busy||pending||units);
   $('coin').disabled=!!(busy||pending||units);
   $('watch').disabled=busy||!!pending;
+  if(busy||pending){
+   $('extend').disabled=amountInput.disabled=roundInput.disabled=true;
+  }
   const size=allocation??entered();
   $('solAmount').disabled=amountInput.disabled||!rate;
   if(!solEntry&&!amountInput.disabled)syncInputs();
@@ -139,7 +151,7 @@ const broker=(()=>{
   if(ok&&size>raw(account.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
   if(busy||pending){
-   put('side',pending?'VERIFY':'REVIEW','big y');put('reason',$('walletStatus').textContent);
+   put('side',pending?'VERIFY':$('review').open?'REVIEW':'QUOTE','big y');put('reason',$('walletStatus').textContent);
   }
  }
  async function refresh(){
@@ -155,7 +167,7 @@ const broker=(()=>{
     syncInputs()
    }
    if(pending)await reconcile();
-   else message(asset?'Ready · '+coin+' · Approve each wallet trade.':'Enter a Solana token mint to trade with SOL.')
+   else message(asset?'Ready · '+coin+' · '+mode():'Enter a Solana token mint to trade with SOL.')
   }catch(e){message(e.message)}
   finally{checking=false;render()}
  }
@@ -176,13 +188,19 @@ const broker=(()=>{
    }catch(e){message(e.message)}
    finally{$('unlockBtn').disabled=false}
   };
+  $('watch').onchange=()=>{
+   endRun();
+   if(position&&watching()){pause();message('Resume to authorize the watcher.')}
+   render()
+  };
   $('lock').onclick=()=>{lock();render()};
   $('refresh').onclick=refresh;
   $('records').ontoggle=()=>{if($('records').open)history().catch(e=>put('walletLog',e.message))};
   window.addEventListener('beforeunload',e=>{if(units||busy||pending){e.preventDefault();e.returnValue=''}});
   window.addEventListener('pagehide',lock);
  }
- function approve(title,terms,q){
+ function approve(title,terms,q,label="Approve"){
+  put("approve",label);
   const dialog=$('review');
   put('orderTitle',title);put('terms',terms+'\n\nMint '+mint+'\nWallet '+owner+'\nExpires '+new Date(q.expiresAt).toLocaleTimeString());
   dialog.returnValue='cancel';
@@ -193,6 +211,31 @@ const broker=(()=>{
    const timer=setTimeout(()=>dialog.close('expired'),Math.max(0,q.expiresAt-Date.now()));
    dialog.onclose=()=>{clearTimeout(timer);resolve(dialog.returnValue)}
   })
+ }
+ // One approval per watcher run. The preview is never submitted as an order.
+ async function authorize(){
+  if(busy||checking||pending||!asset||!unlocked()||!account)return false;
+  if(!position)allocation=entered();
+  if(!watching()||run)return true;
+  const size=allocation,limit=roundLimit,session=token;
+  busy=true;message('Preparing wallet limits…');render();
+  try{
+   const {q,terms}=await quoteOrder(!units);
+   check(q.slippagePercent===1,'Unexpected swap tolerance.');
+   const reserve=units?lastOverhead:BigInt(q.maxWalletDebitLamports)-size;
+   const overhead=reserve>0n?reserve:0n;
+   const summary=units?'Resume this position. After sale, reinvest the remaining allocation with up to '+toSOL(overhead)+' extra per buy for slippage, network fees and rent.':
+    'Starting amount '+toSOL(size)+'. Each buy can use the compounded allocation plus up to '+toSOL(overhead)+' for slippage, network fees and rent.';
+   const detail=summary+'\nAutomatic buys and sales through round '+limit+'. No individual prompts. Sales must return more SOL than the network fee. Quotes use 1% slippage. Prices may change. Pause stops new orders.\n\nPreview only\n'+terms;
+   message('Review the automatic run.');
+   const answer=await approve('Start '+coin+' run?',detail,q,'Authorize run');
+   check(answer==='approve',answer==='expired'?'Preview expired. Press Play again.':'Run cancelled.');
+   check(ready()&&unlocked()&&session===token&&limit===roundLimit&&size===allocation&&Date.now()<q.expiresAt,'Run settings or feed changed. Press Play again.');
+   run={limit,overhead,mint,session};
+   message('Watcher authorized through round '+limit+'.');
+   return true
+  }catch(e){message(e.message);if(!position)allocation=null;return false}
+  finally{busy=false;render()}
  }
  async function quoteOrder(buying){
   const [b,sol]=await Promise.all([balance(),market.solPrice()]);
@@ -230,14 +273,19 @@ const broker=(()=>{
   check(p===pending&&unlocked(),'Unlock to finish verification.');
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   const changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
+  if(p.buying)lastOverhead=p.overhead;
   allocation+=(p.buying?-changeLamports:changeLamports)-raw(d.fee,9);
   recordWalletFill(p.buying,p.buying?changeLamports+raw(d.fee,9):changeLamports-raw(d.fee,9),Math.abs(flow),p.sol);
-  const fill={qty,fee,cost:-flow,proceeds:flow,signature:p.signature};
+  const fill={qty,fee,cost:-flow,proceeds:flow,signature:p.signature,tradePrice:(-flow-fee-p.rent)/qty};
+  if(p.buying&&!(fill.tradePrice>0))fill.tradePrice=fill.cost/qty;
   pending=null;
   if(p.buying)confirmedBuy(p.reason,fill);else confirmedSale(p.reason,p.vote,fill);
   wall=Date.now();gameId=quote.id;
   if(!over&&!units&&allocation<=0n){stopGame();note='SOL allocation exhausted.'}
-  if(!over){active=!!ready();paused=false;recovering=!active}
+  if(!over){
+   if(watching()&&!run)pause();
+   else{active=!!ready();paused=false;recovering=!active}
+  }
   message('Confirmed '+(p.buying?'purchase':'sale')+' · '+coin+' · See wallet history.');
   await balance()
  }
@@ -247,11 +295,17 @@ const broker=(()=>{
   try{
    const {q,usd,sol,terms}=await quoteOrder(buying);
    check(ready()&&unlocked(),'Feed or wallet unavailable. Resume to request a new quote.');
-   message('Review the wallet quote.');
-   const result=await approve((buying?'Buy ':'Sell ')+coin,reason+'\n'+terms,q);
-   check(result==='approve',result==='expired'?'Quote expired. Resume to continue.':'Cancelled. Resume to continue.');
+   if(watching()){
+    check(run&&run.session===token&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to authorize this run.');
+    check(q.slippagePercent===1,'Unexpected swap tolerance.');
+    if(buying)check(BigInt(q.maxWalletDebitLamports)<=allocation+run.overhead,'Maximum debit exceeds the approved run. Resume to review limits.');
+    else check(BigInt(q.minSolLamports)>BigInt(q.networkFeeLamports),'Sale minimum does not cover its network fee.');
+   }else{
+    const result=await approve((buying?'Buy ':'Sell ')+coin,reason+'\n'+terms,q);
+    check(result==='approve','Order cancelled. Resume to continue.');
+   }
    check(ready()&&unlocked()&&Date.now()<q.expiresAt,'Quote, feed or PIN expired. Resume for a new quote.');
-   pending={buying,reason,vote,sol,decimals:q.tokenDecimals};
+   pending={buying,reason,vote,sol,overhead:buying?BigInt(q.maxWalletDebitLamports)-allocation:0n,decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
    message('Submitting to VBoy…');
    const response=await call(buying?wallet:sale,{action:buying?'buy-token':'sell-token',quote:{...q,usd}});
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response.signature||''),'No valid signature. Check wallet history.');
@@ -260,8 +314,8 @@ const broker=(()=>{
     if(delay)await new Promise(r=>setTimeout(r,delay));
     try{await reconcile();break}catch(e){if(!pending||!unlocked()||delay===16000)throw e}
    }
-  }catch(e){message(e.message+(pending&&!pending.signature?' Check wallet history. Submission status unknown.':''))}
+  }catch(e){if(!pending)endRun();message(e.message+(pending&&!pending.signature?' Check wallet history. Submission status unknown.':''))}
   finally{busy=false;render()}
  }
- return {init,clearAllocation,startAllocation,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
+ return {init,clearAllocation,authorize,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
 })();
