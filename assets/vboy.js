@@ -25,7 +25,42 @@ const broker=(()=>{
   }else $('solAmount').value=entered()? (Number(entered())/1e9).toFixed(9).replace(/0+$/,'').replace(/[.]$/,''):''
  }
  function fromUSD(){solEntry=false;syncInputs()}
- function clearAllocation(){allocation=null;solEntry=false;$('solAmount').value=''}
+ // Keep confirmed game totals independent of the wallet's rolling history.
+ const emptyGame=()=>({spent:0n,received:0n,closedCost:0n,spentUSD:0,receivedUSD:0,closedUSD:0});
+ let game=emptyGame(),displayRate=0;
+ function recordWalletFill(buying,lamports,usd,quoteRate){
+  displayRate=quoteRate;
+  if(buying){
+   game.spent+=lamports;
+   game.spentUSD+=usd;
+  }else{
+   game.received+=lamports;
+   game.receivedUSD+=usd;
+   // A verified sale closes the entire lot, so open purchases never count as losses.
+   game.closedCost=game.spent;
+   game.closedUSD=game.spentUSD;
+  }
+ }
+ function displayWallet(show){
+  $('walletGrid').hidden=!show;
+  if(!show)return;
+  const dollars=value=>value.toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:Math.abs(value)<0.01?6:4});
+  const sol=value=>{
+   const n=value<0n?-value:value;
+   const fraction=String(n%1000000000n).padStart(9,'0').replace(/0+$/,'');
+   return (value<0n?'−':'')+String(n/1000000000n)+(fraction?'.'+fraction:'')+' SOL'
+  };
+  put('walletSOL',account.balances.SOL+' SOL');
+  put('walletUSD',displayRate>0?'≈ '+dollars(Number(account.balances.SOL)*displayRate):'USD unavailable');
+  put('spentUSD',dollars(game.spentUSD));
+  put('spentSOL',sol(game.spent));
+  put('receivedUSD',dollars(game.receivedUSD));
+  put('receivedSOL',sol(game.received));
+  const earned=game.receivedUSD-game.closedUSD;
+  put('netUSD',dollars(earned),earned?col(earned):'');
+  put('netSOL',sol(game.received-game.closedCost));
+ }
+ function clearAllocation(){game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  function startAllocation(){allocation=entered()}
  const unlocked=()=>!!token&&until>Date.now();
  const message=(s)=>put('walletStatus',s);
@@ -52,7 +87,7 @@ const broker=(()=>{
   const data=await call(wallet,{action:'evaluate',mint:asset?mint:null});
   check(unlocked()&&data.address===owner&&(asset?['SOL',mint]:['SOL']).every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
   account=data;
-  put('funds',data.balances.SOL+' SOL · '+owner.slice(0,5)+'…'+owner.slice(-5));
+  put('funds',owner.slice(0,5)+'…'+owner.slice(-5));
   return data.balances
  }
  async function history(){
@@ -75,11 +110,13 @@ const broker=(()=>{
  function lock(){
   if($('review').open)$('review').close('cancel');
   pause();token='';until=0;account=null;put('funds','');$('walletLog').replaceChildren();
+  displayRate=0;displayWallet(false);
   message('Wallet locked.'+(pending?' Unlock to verify the last order.':''))
  }
  function controls(){
   if(token&&!unlocked())lock();
   const ok=unlocked()&&account;
+  displayWallet(!!ok);
   $('unlock').hidden=!!ok;
   $('refresh').hidden=$('records').hidden=$('lock').hidden=!ok;
   $('lock').disabled=busy;
@@ -95,7 +132,7 @@ const broker=(()=>{
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',ok?account.balances.SOL+' SOL':'—');
   put('nextSol',units?'After sale':over?'Complete':size>0n?toSOL(size):'—');
-  put('route',asset?'SOL → '+coin+' → SOL · Pump.fun and PumpSwap':'Enter a token mint to trade with SOL.');
+  put('route',asset?'SOL → '+coin+' → SOL · Pump.fun and PumpSwap':'');
   if(!units&&!active&&!recovering&&(!rate||size<=0n||!ok||size>raw(account.balances.SOL,9))){
    $('play').disabled=$('buy').disabled=true;
   }
@@ -111,8 +148,10 @@ const broker=(()=>{
   try{
    await balance();
    if(!pending){
+    displayRate=0;
     rate=await market.solPrice();
     check(Number.isFinite(rate)&&rate>0,'SOL price unavailable. Refresh to retry.');
+    displayRate=rate;
     syncInputs()
    }
    if(pending)await reconcile();
@@ -192,6 +231,7 @@ const broker=(()=>{
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   const changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
   allocation+=(p.buying?-changeLamports:changeLamports)-raw(d.fee,9);
+  recordWalletFill(p.buying,p.buying?changeLamports+raw(d.fee,9):changeLamports-raw(d.fee,9),Math.abs(flow),p.sol);
   const fill={qty,fee,cost:-flow,proceeds:flow,signature:p.signature};
   pending=null;
   if(p.buying)confirmedBuy(p.reason,fill);else confirmedSale(p.reason,p.vote,fill);

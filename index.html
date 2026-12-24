@@ -14,11 +14,37 @@
 #slots .tile{font-size:12px;min-width:0;overflow:hidden}
 @media(max-width:715px){#slots{grid-template-columns:repeat(10,minmax(0,1fr))}#extend{padding:7px 5px}#roundLimit{font-size:16px;padding:5px 2px}}
 #wallet {margin-bottom:14px;overflow-wrap:anywhere}#wallet button,#wallet input{padding:8px 12px}#wallet input{width:100px}#wallet .row{justify-content:flex-start;margin:0;gap:10px}#wallet small{display:block;margin-top:8px}#wallet [hidden],dialog:not([open]){display:none!important}#wallet summary{margin-top:10px}#walletLog a{display:block;margin:6px 0}dialog{width:min(440px,94vw);border:1px solid #594172;border-radius:16px;background:#191422;color:inherit;padding:22px}dialog::backdrop{background:#090611ce}#terms{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}#approve{background:#b998ff;color:#1a1324}#walletStatus{white-space:pre-line}#choices{margin-top:10px!important}
-#solAmount{flex:1 1 68px;width:0;min-width:55px;margin:0;padding:6px 8px;color:inherit;font-size:16px}.amountRow{margin-top:6px}#walletLog{overflow-wrap:anywhere}#nextSol,#cash{overflow-wrap:anywhere}#route{color:#b998ff}</style></head><body><main>
+#solAmount{flex:1 1 68px;width:0;min-width:55px;margin:0;padding:6px 8px;color:inherit;font-size:16px}.amountRow{margin-top:6px}#walletLog{overflow-wrap:anywhere}#nextSol,#cash{overflow-wrap:anywhere}#route{color:#b998ff} 
+#wallet .walletTop{gap:9px}#funds{margin-right:auto;font-size:13px}
+#wallet .walletTop>b{font-size:12px;color:#e7dbff}
+#walletGrid{display:grid;grid-template-columns:1fr 3fr;gap:14px;margin:16px 0 12px}
+#walletGrid section{min-width:0;padding:16px;border:1px solid #40334e;border-radius:12px;background:#1e182b}
+#walletGrid .walletBalance{background:linear-gradient(120deg,#382751,#241c34);border-color:#574173}
+#walletGrid h2{margin:0 0 13px;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#cabddd}
+#walletGrid dl{margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#walletGrid dl div{padding:0 13px;border-left:1px solid #40344f}
+#walletGrid dl div:first-child{padding-left:0;border:0}
+#walletGrid dl div:last-child{padding-right:0}
+#walletGrid dt{font-size:13px;color:#cec5df}
+#walletGrid dd{margin:4px 0 0;font-size:clamp(17px,2.1vw,23px);font-weight:700}
+#walletGrid small{font-size:12px;font-weight:450;margin-top:4px;color:#c5bbd3}
+#walletUSD{font-size:26px;font-weight:750;display:block;letter-spacing:-.6px}
+#walletGrid #walletSOL{color:#75ecca;font-size:14px}
+#wallet #records{padding:10px 14px}#wallet #records summary{margin:0}
+@media(max-width:850px){#walletGrid{grid-template-columns:1fr;gap:8px}#walletGrid section{padding:12px}#walletGrid .walletBalance{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px}#walletGrid .walletBalance h2{flex-basis:100%;margin:0}#walletGrid dl div{padding:0 7px}}
+@media(max-width:520px){#walletGrid dl{display:block}#walletGrid dl div{display:flex;align-items:baseline;justify-content:space-between;border:0;padding:5px 0}#walletGrid dd{text-align:right;margin:0}#walletGrid h2{margin-bottom:5px}#walletGrid dd small{margin:0}#wallet .walletTop{gap:6px}#walletTop button{padding:7px}}
+</style></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>ZETSU R&amp;D &nbsp; / &nbsp; THE WINDOW GAME &nbsp; · &nbsp; <a id="practice" target="_blank" rel="noopener" href="window-game/">Paper mode ↗</a></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
-<div class="row"><b class="cap">VBoy wallet · SOL</b><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="VBoy PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
-<button id="refresh" hidden>Refresh</button><button id="lock" hidden>Lock</button><span id="funds" class="g"></span></div>
+<div class="row walletTop" id="walletTop"><b class="cap">VBoy wallet</b><span id="funds" class="v"></span><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="VBoy PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
+<button id="refresh" hidden>Refresh</button><button id="lock" hidden>Lock</button></div>
+<div id="walletGrid" hidden>
+<section class="walletBalance"><h2>Wallet balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small></section>
+<section><h2>Current game</h2><dl>
+<div><dt>Spent</dt><dd><span id="spentUSD">—</span><small id="spentSOL"></small></dd></div>
+<div><dt>Sale proceeds</dt><dd><span id="receivedUSD">—</span><small id="receivedSOL"></small></dd></div>
+<div><dt>Net earned</dt><dd><span id="netUSD">—</span><small id="netSOL"></small></dd></div>
+</dl></section></div>
 <small id="walletStatus" role="status">Unlock to trade. Each purchase and sale requires approval.</small>
 <small id="route">SOL → token → SOL · Pump.fun and PumpSwap</small>
 <details id="records" hidden><summary>Wallet history</summary><div id="walletLog"></div></details>
@@ -78,6 +104,6 @@
 <script src="assets/vhouse-public-config.js"></script>
 <script src="assets/vhouse-auth.js"></script>
 <script src="assets/vhouse-market-data.js?v=sol1"></script>
-<script src="assets/vboy.js?v=sol1"></script>
+<script src="assets/vboy.js?v=wallet2"></script>
 <script src="assets/window.js?v=sol1"></script></body></html>
 
