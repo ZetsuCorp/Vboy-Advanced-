@@ -19,13 +19,6 @@ const broker=(()=>{
   const pos=book.positions[mint];
   account.balances[mint]=pos?format(BigInt(pos.units),pos.decimals):'0'
  }
- function drawHistory(){
-  const log=$('walletLog');log.replaceChildren();
-  for(const line of book.history){
-   const row=document.createElement('div');row.textContent=line;log.append(row)
-  }
-  if(!book.history.length)log.textContent='No simulated trades yet.'
- }
  let rate=0,allocation=null,solEntry=false;
  const toSOL=n=>String(Number(n)/1e9)+' SOL';
  function entered(){
@@ -48,9 +41,8 @@ const broker=(()=>{
  function fromUSD(){solEntry=false;syncInputs()}
  // Keep confirmed game totals independent of the wallet's rolling history.
  const emptyGame=()=>({spent:0n,received:0n,openCost:0n,closedCost:0n,spentUSD:0,receivedUSD:0,closedUSD:0});
- let game=emptyGame(),displayRate=0;
- function recordWalletFill(buying,lamports,usd,quoteRate){
-  displayRate=quoteRate;
+ let game=emptyGame();
+ function recordWalletFill(buying,lamports,usd){
   if(buying){
    game.spent+=lamports;game.openCost=lamports;
    game.spentUSD+=usd;
@@ -62,27 +54,8 @@ const broker=(()=>{
    game.closedUSD+=stake;
   }
  }
- function displayWallet(show){
-  $('walletGrid').hidden=!show;
-  if(!show)return;
-  const dollars=value=>value.toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:Math.abs(value)<0.01?6:4});
-  const sol=value=>{
-   const n=value<0n?-value:value;
-   const fraction=String(n%1000000000n).padStart(9,'0').replace(/0+$/,'');
-   return (value<0n?'−':'')+String(n/1000000000n)+(fraction?'.'+fraction:'')+' SOL'
-  };
-  put('walletSOL',account.balances.SOL+' SOL');
-  put('walletUSD',displayRate>0?'≈ '+dollars(Number(account.balances.SOL)*displayRate):'USD unavailable');
-  put('spentUSD',dollars(game.spentUSD));
-  put('spentSOL',sol(game.spent));
-  put('receivedUSD',dollars(game.receivedUSD));
-  put('receivedSOL',sol(game.received));
-  const earned=game.receivedUSD-game.closedUSD;
-  put('netUSD',dollars(earned),earned?col(earned):'');
-  put('netSOL',sol(game.received-game.closedCost));
- }
  function clearAllocation(){
-  book=newBook();balances();drawHistory();
+  book=newBook();balances();
   rawHeld=0n;endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  let run=null,lastOverhead=0n;
  function endRun(){run=null}
@@ -92,7 +65,7 @@ const broker=(()=>{
   run.limit=roundLimit+20;
   return true
  }
- const message=(s)=>put('walletStatus',s);
+ const message=(s)=>put('mode',s);
  const check=(v,s)=>{if(!v)throw Error(s)};
  const uint=x=>typeof x==='string'&&/^\d+$/.test(x);
  function raw(value,d){
@@ -102,8 +75,6 @@ const broker=(()=>{
  }
  function pause(){active=recovering=false;paused=!!position}
  function controls(){
-  displayWallet(true);
-  $('refresh').disabled=busy||checking;
   const blocked=!asset||busy||checking;
   if(blocked)$('play').disabled=true;
   $('buy').disabled=!!blocked||entered()<=0n||(!solEntry&&!parseAmount(amountInput.value));
@@ -120,7 +91,6 @@ const broker=(()=>{
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',account.balances.SOL+' SOL');
   put('nextSol',units?'After sale':over?'Complete':size>0n?toSOL(size):'—');
-  put('route',asset?'SOL → '+coin+' → SOL · Simulated':'');
   if(!units&&!active&&!recovering&&(!rate||size<=0n)){
    $('play').disabled=true;
   }
@@ -132,14 +102,12 @@ const broker=(()=>{
   try{
    const n=await market.solPrice();
    check(Number.isFinite(n)&&n>0,'SOL price unavailable.');
-   displayRate=rate=n;syncInputs();message('Practice only · 1 fake SOL to start · Shortfalls covered automatically.')
-  }catch(e){message(e.message+' Use Refresh to retry.')}
+   rate=n;syncInputs();message('Practice only · 1 fake SOL to start · Shortfalls covered automatically.')
+  }catch(e){message(e.message)}
   finally{checking=false;render()}
  }
  function init(){
-  balances();drawHistory();put('funds','FAKE SOL');
-  $('records').hidden=$('refresh').hidden=false;
-  $('refresh').onclick=refresh;
+  balances();
   $('buy').onclick=()=>buttonOrder(true);
   $('sell').onclick=()=>buttonOrder(false);
   asset=validMint(mint)&&mint!==market.assets[0].mint;
@@ -256,7 +224,7 @@ const broker=(()=>{
    const signature='SIM-'+(book.history.length+1);
    const line=new Date().toLocaleString()+' · '+(buying?'BUY ':'SELL ')+format(count,mintDecimals)+' '+coin+' · '+(buying?'−':'+')+toSOL(buying?-delta:delta);
    book.history.unshift(line);
-   balances();drawHistory();
+   balances();
    settle({signature,buying,roundQuantity,direct:!decision,reason:decision?.reason||'Manual',vote:decision?.vote||null},count,delta,sol);
    message('Simulated '+line)
   }catch(error){
@@ -288,7 +256,7 @@ const broker=(()=>{
   rawHeld=p.buying?count:0n;decimals=mintDecimals;
   allocation=p.buying?0n:allocation+amount;
   const qty=Number(count)/10**decimals,usd=Number(amount)/1e9*sol;
-  recordWalletFill(p.buying,amount,usd,sol);
+  recordWalletFill(p.buying,amount,usd);
   const fill={qty,fee:0,cost:usd,proceeds:usd,signature:p.signature,tradePrice:usd/qty};
   if(p.buying)confirmedBuy(p.reason,fill);else confirmedSale(p.reason,p.vote,fill);
   if(!p.direct){wall=Date.now();gameId=quote.id}

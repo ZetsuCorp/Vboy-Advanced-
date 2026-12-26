@@ -17,7 +17,7 @@
 #solAmount{flex:1 1 68px;width:0;min-width:55px;margin:0;padding:6px 8px;color:inherit;font-size:16px}.amountRow{margin-top:6px}#walletLog{overflow-wrap:anywhere}#nextSol,#cash{overflow-wrap:anywhere}#route{color:#b998ff} 
 #wallet .walletTop{gap:9px}#funds{margin-right:auto;font-size:13px}
 #wallet .walletTop>b{font-size:12px;color:#e7dbff}
-#walletGrid{display:grid;grid-template-columns:1fr 3fr;gap:14px;margin:16px 0 12px}
+#walletGrid{display:grid;grid-template-columns:1fr;gap:14px;margin:16px 0 12px}
 #walletGrid section{min-width:0;padding:16px;border:1px solid #40334e;border-radius:12px;background:#1e182b}
 #walletGrid .walletBalance{background:linear-gradient(120deg,#382751,#241c34);border-color:#574173}
 #walletGrid h2{margin:0 0 13px;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#cabddd}
@@ -37,18 +37,13 @@
 </style></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>THE WINDOW GAME &nbsp; / &nbsp; <b class="y">ROUND SIMULATOR · FAKE SOL</b></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
-<div class="row walletTop" id="walletTop"><b class="cap">Practice funds</b><span id="funds" class="v"></span>
-<button id="refresh" hidden>Refresh</button></div>
+<div class="row walletTop" id="walletTop"><b class="cap">Practice funds</b><span id="funds" class="v"></span><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="Practice PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
+<button id="refresh" hidden>Refresh</button><button id="lock" hidden>Lock</button></div>
 <div id="walletGrid" hidden>
 <section class="walletBalance"><h2>Simulated balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small></section>
-<section><h2>Current game</h2><dl>
-<div><dt>Spent</dt><dd><span id="spentUSD">—</span><small id="spentSOL"></small></dd></div>
-<div><dt>Sale proceeds</dt><dd><span id="receivedUSD">—</span><small id="receivedSOL"></small></dd></div>
-<div><dt>Net earned</dt><dd><span id="netUSD">—</span><small id="netSOL"></small></dd></div>
-</dl></section></div>
-<small id="walletStatus" role="status">Loading fake SOL…</small>
-<small id="route">SOL → token → SOL · Pump.fun and PumpSwap</small>
-<details id="records" hidden><summary>Simulated trades</summary><div id="walletLog"></div></details>
+</div>
+<small id="walletStatus" role="status">Practice PIN: 1234A</small>
+<details id="records" hidden><summary>Practice wallet history</summary><div id="walletLog"></div></details>
 </section>
 <form class="card" id="selectCoin">
 <label class="cap" for="coin">Solana mint</label>
@@ -102,5 +97,6 @@
 <details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, using the latest available batch. Provider data may be delayed. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. The clock continues during feed gaps. The Watcher evaluates new swaps as they arrive. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
 <footer>THE WINDOW GAME &nbsp; / &nbsp; <span id="footPair"></span></footer></main>
 <script src="../assets/vhouse-market-data.js?v=sol1"></script>
-<script src="simulator.js?v=practice3"></script>
+<script src="practice-wallet.js"></script>
+<script src="simulator.js?v=practice4"></script>
 <script src="../assets/window.js?v=practice3"></script></body></html>
