@@ -162,6 +162,7 @@ async function resolveMint(){
   const x=r.data.find(x=>sideOf(x)&&validMint(x.attributes.address));
   if(!x){feedNote='No indexed Solana pool for this mint. Check the address.';return}
   const t=r.included?.find(x=>x.id===id)?.attributes||{},a=x.attributes;
+  if(!simulated)broker.setMintDecimals(t.decimals);
   coin=t.symbol||mint.slice(0,6);venue=x.relationships.dex.data.id;leg=sideOf(x);pool=a.address;
   collectionStart=feedNow();synced=false;
   document.title=(simulated?'Round simulator · ':'VBoy Advanced · ')+coin;
@@ -541,6 +542,7 @@ function confirmedSale(reason,vote,fill){
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 function manual(d){
+ if(!simulated)return broker.manualOrder(d===1);
  if(watching()||!ready()||!freshTrade()||over)return;
  if(!position&&d<0)return;
  if(!position){pick=d;note='Opening choice saved. Press Play.'}
@@ -619,7 +621,8 @@ function render(){
  put('goalLabel',dir<0&&position?'Dip from high':'Movement toward goal');
  put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
  let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
- $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());$('buy').disabled=$('sell').disabled=invalidRounds||invalidAmount||!ok||!freshTrade()||over||paused;
+ $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());
+ if(simulated)$('buy').disabled=$('sell').disabled=invalidRounds||invalidAmount||!ok||!freshTrade()||over||paused;
  put('play',active||recovering?'Ⅱ Pause':paused?'▶ Resume':'▶ Play');
  put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · Wallet · '+broker.mode()+'.');
  $('moves').innerHTML=Array.from({length:12},(_,i)=>{let m=moves[i];return '<span class="tile '+(m?col(m):'')+'">'+(m?m>0?'↑':'↓':m===0?'–':'·')+'</span>'}).join('');
