@@ -13,11 +13,12 @@
 #roundError:empty{display:none}#rounds{overflow-wrap:anywhere}#slots{grid-template-columns:repeat(20,minmax(0,1fr))}
 #slots .tile{font-size:12px;min-width:0;overflow:hidden}
 @media(max-width:715px){#slots{grid-template-columns:repeat(10,minmax(0,1fr))}#extend{padding:7px 5px}#roundLimit{font-size:16px;padding:5px 2px}}
-#wallet {margin-bottom:14px;overflow-wrap:anywhere}#wallet button,#wallet input{padding:8px 12px}#wallet input{width:100px}#wallet .row{justify-content:flex-start;margin:0;gap:10px}#wallet small{display:block;margin-top:8px}#wallet [hidden]{display:none!important}#wallet summary{margin-top:10px}#walletLog a{display:block;margin:6px 0}#walletStatus{white-space:pre-line}#choices{margin-top:10px!important}
+#practicePanel {margin-bottom:14px;overflow-wrap:anywhere}#wallet button,#wallet input{padding:8px 12px}#wallet input{width:100px}#wallet .row{justify-content:flex-start;margin:0;gap:10px}#practicePanel small{display:block;margin-top:8px}#practicePanel [hidden]{display:none!important}#practicePanel summary{margin-top:10px}#walletLog a{display:block;margin:6px 0}#gameStatus{white-space:pre-line}#choices{margin-top:10px!important}
 #solAmount{flex:1 1 68px;width:0;min-width:55px;margin:0;padding:6px 8px;color:inherit;font-size:16px}.amountRow{margin-top:6px}#walletLog{overflow-wrap:anywhere}#nextSol,#cash{overflow-wrap:anywhere}#route{color:#b998ff} 
 #wallet .walletTop{gap:9px}#funds{margin-right:auto;font-size:13px}
 #wallet .walletTop>b{font-size:12px;color:#e7dbff}
-#walletGrid{display:grid;grid-template-columns:1fr 3fr;gap:14px;margin:16px 0 12px}
+#wallet{display:contents}#walletTop{grid-column:1/-1}
+#walletGrid{display:grid;grid-template-columns:1fr 3fr;gap:14px;margin:0 0 12px}
 #walletGrid section{min-width:0;padding:16px;border:1px solid #40334e;border-radius:12px;background:#1e182b}
 #walletGrid .walletBalance{background:linear-gradient(120deg,#382751,#241c34);border-color:#574173}
 #walletGrid h2{margin:0 0 13px;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#cabddd}
@@ -30,23 +31,25 @@
 #walletGrid small{font-size:12px;font-weight:450;margin-top:4px;color:#c5bbd3}
 #walletUSD{font-size:26px;font-weight:750;display:block;letter-spacing:-.6px}
 #walletGrid #walletSOL{color:#75ecca;font-size:14px}
-#wallet #records{padding:10px 14px}#wallet #records summary{margin:0}
+#practicePanel #records{padding:10px 14px}#practicePanel #records summary{margin:0}
 @media(max-width:850px){#walletGrid{grid-template-columns:1fr;gap:8px}#walletGrid section{padding:12px}#walletGrid .walletBalance{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px}#walletGrid .walletBalance h2{flex-basis:100%;margin:0}#walletGrid dl div{padding:0 7px}}
 @media(max-width:520px){#walletGrid dl{display:block}#walletGrid dl div{display:flex;align-items:baseline;justify-content:space-between;border:0;padding:5px 0}#walletGrid dd{text-align:right;margin:0}#walletGrid h2{margin-bottom:5px}#walletGrid dd small{margin:0}#wallet .walletTop{gap:6px}#walletTop button{padding:7px}}
 #chart{height:clamp(265px,33vw,344px);background:#090912;border-radius:6px}
 </style></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>THE WINDOW GAME &nbsp; / &nbsp; <b class="y">ROUND SIMULATOR · FAKE SOL</b></small></div><span class="tag y" id="status">Solana</span></header>
-<section id="wallet" class="card">
+<section id="practicePanel" class="card">
+<div id="walletGrid">
+<div id="wallet">
 <div class="row walletTop" id="walletTop"><b class="cap">Practice funds</b><span id="funds" class="v"></span>
 <button id="refresh" hidden>Refresh</button></div>
-<div id="walletGrid" hidden>
 <section class="walletBalance"><h2>Simulated balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small></section>
+</div>
 <section><h2>Current game</h2><dl>
 <div><dt>Spent</dt><dd><span id="spentUSD">—</span><small id="spentSOL"></small></dd></div>
 <div><dt>Sale proceeds</dt><dd><span id="receivedUSD">—</span><small id="receivedSOL"></small></dd></div>
 <div><dt>Net earned</dt><dd><span id="netUSD">—</span><small id="netSOL"></small></dd></div>
 </dl></section></div>
-<small id="walletStatus" role="status">Loading fake SOL…</small>
+<small id="gameStatus" role="status">Loading fake SOL…</small>
 <small id="route">SOL → token → SOL · Pump.fun and PumpSwap</small>
 <details id="records" hidden><summary>Simulated trades</summary><div id="walletLog"></div></details>
 </section>
@@ -102,5 +105,6 @@
 <details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, using the latest available batch. Provider data may be delayed. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. The clock continues during feed gaps. The Watcher evaluates new swaps as they arrive. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
 <footer>THE WINDOW GAME &nbsp; / &nbsp; <span id="footPair"></span></footer></main>
 <script src="../assets/vhouse-market-data.js?v=sol1"></script>
-<script src="simulator.js?v=practice3"></script>
+<script src="practice-wallet.js?v=independent"></script>
+<script src="simulator.js?v=practice5"></script>
 <script src="../assets/window.js?v=practice3"></script></body></html>
