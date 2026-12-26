@@ -475,20 +475,18 @@ const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
  rideTrades=0;lastVote=null;
- high=low=price;waitSignaled=false;capturing=false;riding=dir===1;evidence=null
+ high=low=price;capturing=false;riding=dir===1;evidence=null
 }
 function captureSnapshot(){
  const {bars,swaps}=chartData();
  return {bars:bars.slice(-5),at:i=>swaps[i]}
 }
-let waitSignaled=false;
 function checkWait(snapshot){
  if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return false;
- if(price>=high){waitSignaled=false;return false}
- if(waitSignaled||!freshTrade())return false;
+ if(price>=high)return false;
+ if(!freshTrade())return false;
  const {bars,at}=snapshot||captureSnapshot();
  if(bars.length!==5)return false;
- waitSignaled=true;
  return evaluateCapture({bars,at},'Price fell from high')
 }
 function evaluateCapture({bars,at},reason){
