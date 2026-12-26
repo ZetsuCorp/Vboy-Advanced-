@@ -266,6 +266,25 @@ function scoreVotes(goal,far,down,timeComplete,velocityComplete){
  const score=points.reduce((sum,x)=>sum+x,0);
  return {answers,points,score,action:score>50?'RESET':'RIDE'}
 }
+let displayedVote=null;
+function displayVotes(){
+ const cells=$('voteStrip').children;
+ const current=watching()?displayedVote:null;
+ const vote=current?.vote;
+ for(let i=0;i<5;i++){
+  const cell=cells[i],points=vote?.points[i];
+  cell.className=points?'lit':'';
+  cell.children[1].textContent=vote?(vote.answers[i]?'YES':'NO'):'—';
+  cell.children[2].textContent=vote?(points?'+20%':'0%'):'—'
+ }
+ cells[5].children[1].textContent=vote?vote.score+'%':'—';
+ cells[5].children[2].textContent=current?.side==='BUY'?'Candle 5':'/ 100%';
+ const final=cells[6];
+ final.className=current?(current.yes?'lit':'negative'):'';
+ final.children[0].textContent=current?.side||(riding?'SELL':'BUY');
+ final.children[1].textContent=current?(current.yes?'YES':'NO'):'—';
+ final.children[2].textContent=current?.detail||'—'
+}
 function voteFields(v){
  const fields={};
  voteKeys.forEach((key,i)=>{
@@ -283,7 +302,7 @@ function voteTable(events,table){
 }
 
 let rideTrades=0,capturedWindow=null;
-function evaluateCaptureVote(mark,peak,signal){
+function evaluateVote(mark,peak,signal){
  const complete=rows.length>=roundLimit;
  const reached=mark>=entry*(1+.0025-1e-12);
  const far=(peak-mark)/entry>=.0025-1e-12;
@@ -368,6 +387,7 @@ function exportReport(csv){
 $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
 function reset(){
+ displayedVote=null;
  broker.clearAllocation();
  recovering=false;
  dir=0;startLeg();
@@ -512,25 +532,27 @@ function checkWait(snapshot){
 }
 function captureSignal({bars,at}){
  // Use only information through each candle close.
- let peak=-Infinity,downturns=0;
+ let peak=-Infinity,downturns=0,latest;
  function rideVote(bar){
   peak=Math.max(peak,bar.h);
   const signal=estimate(bar.last,at,1,peak,bar.c);
-  const vote=evaluateCaptureVote(bar.c,peak,signal);
+  const vote=evaluateVote(bar.c,peak,signal);
+  latest=vote;
   if(vote.answers[2])downturns++;
   return vote.action==='RIDE'?1:0
  }
  const firstThree=rideVote(bars[0])+rideVote(bars[1])+rideVote(bars[2]);
  const direction=firstThree>=2?'RIDE':'RESET';
  const totalRide=firstThree+rideVote(bars[3])+rideVote(bars[4]);
- return {direction,totalRide,peak,drop:downturns>=3}
+ return {direction,totalRide,peak,latest,drop:downturns>=3}
 }
 function evaluateCapture(snapshot,reason){
  const {bars}=snapshot;
  capturing=true;
  low=Math.min(...bars.map(b=>b.l));
  observe('Capture',reason);
- const {direction,totalRide,peak}=captureSignal(snapshot);
+ const {direction,totalRide,peak,latest}=captureSignal(snapshot);
+ displayedVote={vote:latest,side:'BUY',yes:totalRide>=3,detail:totalRide+'/5'};
  decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
  capturing=false;
  if(totalRide<3){observe('Hold',decision+' · WAIT');return false}
@@ -571,13 +593,17 @@ function watch(data=chartData()){
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
  if(auto&&dir<0&&checkWait())return;
  if(auto&&riding&&block.n>0){
-  if(capturedWindow&&data.bars.at(-1).l<capturedWindow.low){
-   finishSale('Dip below CAPTURE low');return
-  }
+  const vote=evaluateVote(price,high,evidence);
   const snapshot=captureSnapshot(data);
-  if(snapshot.bars.length===5&&captureSignal(snapshot).drop){
-   finishSale('Five-candle drop');return
+  const dip=capturedWindow&&data.bars.at(-1).l<capturedWindow.low;
+  const drop=snapshot.bars.length===5&&captureSignal(snapshot).drop;
+  const reason=dip?'Dip below CAPTURE low':drop?'Five-candle drop':
+   vote.action==='RESET'?'SELL vote '+vote.score+'%':'';
+  displayedVote={vote,side:'SELL',yes:!!reason,detail:dip?'Dip':drop?'Drop':reason?'SELL':'RIDE'};
+  if(reason){
+   finishSale(reason,{...vote,action:'SELL'});return
   }
+  observe('Vote','RIDE '+vote.score+'%',voteFields(vote))
  }
  if(!full&&!review)return;
  decision=(review?'5 min review · ':'Interval · ')+phase();
@@ -735,6 +761,7 @@ function graph(id,a,mini){
  g.fillStyle=color;g.beginPath();g.arc(right,Y(a.at(-1)),3.5,0,Math.PI*2);g.fill()
 }
 function render(){
+ displayVotes();
  amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;
  $('extend').disabled=over||!validRounds(roundLimit+20);
