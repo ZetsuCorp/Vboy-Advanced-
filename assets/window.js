@@ -503,17 +503,22 @@ function evaluateCapture({bars,at},reason){
  observe('Capture',reason);
  // entry is already set by begin(). Use only information through each close.
  let peak=-Infinity;
- function rideVote(bar){
+ function candleVote(bar){
   peak=Math.max(peak,bar.h);
   const signal=estimate(bar.last,at,1,peak,bar.c);
-  return evaluateRide(bar.c,peak,signal).action==='RIDE'?1:0
+  return evaluateRide(bar.c,peak,signal).action
  }
- const firstThree=rideVote(bars[0])+rideVote(bars[1])+rideVote(bars[2]);
- const direction=firstThree>=2?'RIDE':'RESET';
- const totalRide=firstThree+rideVote(bars[3])+rideVote(bars[4]);
+ const firstThree=bars.slice(0,3).map(candleVote);
+ const rides=firstThree.filter(v=>v==='RIDE').length;
+ const direction=rides>=2?'RIDE':'RESET';
+ const fourth=candleVote(bars[3]),fifth=candleVote(bars[4]);
+ // Only a 2–1 lead can be overturned, and both remaining votes must oppose it.
+ const split=rides===1||rides===2;
+ const action=split&&fourth!==direction&&fifth!==direction?fourth:direction;
+ const totalRide=rides+Number(fourth==='RIDE')+Number(fifth==='RIDE');
  decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
  capturing=false;
- if(totalRide<3){observe('Hold',decision+' · WAIT');return false}
+ if(action!=='RIDE'){observe('Hold',decision+' · WAIT');return false}
  enterRide(decision);
  return true
 }
@@ -585,8 +590,7 @@ function startObservedRound(){
   const snapshot=captureSnapshot(),{bars}=snapshot;
   high=Math.max(...bars.map(b=>b.h));
   low=Math.min(...bars.map(b=>b.l));
-  checkWait(snapshot);
-  if(!waitSignaled)evaluateCapture(snapshot,'Last five chart candles')
+  checkWait(snapshot)
  }
 }
 $('play').onclick=()=>{
