@@ -191,19 +191,19 @@ function marketSetup(){
  if(validMint(mint)){feedNote='Looking up this Solana mint…';resolveMint()}
  else if(mint)feedNote='Invalid Solana mint address.'
 }
-const roundInput=$('roundLimit'),roundKey=simulated?'sim.total-rounds':'window-game.total-rounds';
+const roundInput=$('roundLimit'),roundKey='window-game.total-rounds';
 let roundLimit=20;
 function validRounds(value){
  const n=Number(value);
  return /^\d+$/.test(String(value))&&Number.isSafeInteger(n)&&n>0&&Number.isSafeInteger(n*5)
 }
-try{
+if(!simulated)try{
  const saved=sessionStorage.getItem(roundKey);
  if(validRounds(saved))roundLimit=Number(saved)
 }catch{}
 function saveRounds(n){
  roundLimit=n;
- try{sessionStorage.setItem(roundKey,String(n))}catch{}
+ if(!simulated)try{sessionStorage.setItem(roundKey,String(n))}catch{}
 }
 function editRounds(){
  if(active||position||over||rows.length)return;
@@ -221,20 +221,20 @@ $('extend').onclick=()=>{
  render()
 };
 const amountInput=$('startingAmount');
-const amountKey=simulated?'sim.starting-usd':'vboy-advanced.starting-usd';
+const amountKey='vboy-advanced.starting-usd';
 function parseAmount(value){
  const n=Number(value);
  return /^([0-9]+([.][0-9]{0,4})?|[.][0-9]{1,4})$/.test(String(value))&&n>0&&Number.isSafeInteger(Math.round(n*10000))?n:null
 }
 let startingAmount=10;
-try{startingAmount=parseAmount(sessionStorage.getItem(amountKey))??10}catch{}
+if(!simulated)try{startingAmount=parseAmount(sessionStorage.getItem(amountKey))??10}catch{}
 function editAmount(){
  if(active||position||over||rows.length)return;
  const n=parseAmount(amountInput.value);
  put('amountError',n===null?'Enter a positive USD amount with up to 4 decimals.':'');
  if(n!==null){
   startingAmount=cap=n;
-  try{sessionStorage.setItem(amountKey,String(n))}catch{}
+  if(!simulated)try{sessionStorage.setItem(amountKey,String(n))}catch{}
  }
  render()
 }
@@ -403,9 +403,10 @@ function prune(now){
 // Feed health uses the last successful response, independent of trade frequency.
 const live=()=>lastSuccess>0&&Date.now()-lastSuccess<30000;
 const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
-const freshTrade=()=>live()&&quote&&quote.time<=feedNow()&&feedNow()-quote.time<30000;
+// Shared by the simulator and wallet. A quiet market does not invalidate the chart.
+const freshTrade=()=>!!quote&&quote.time<=feedNow();
 const dayOpenReady=()=>opening>0&&dateKey===dayKey(feedNow());
-const ready=()=>!!quote&&(watching()?position||chartBars().length>=5:live()&&tape.length>0&&dayOpenReady());
+const ready=()=>!!quote&&(watching()?position||chartBars().length>=5:tape.length>0&&dayOpenReady());
 function setBlock(){
  prune(feedNow());
  blockVolume=tape.length;
@@ -493,7 +494,7 @@ function captureSnapshot(){
 }
 function checkWait(snapshot){
  if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return;
- if(price>=high||!freshTrade())return;
+ if(price>=high)return;
  const {bars,at}=snapshot||captureSnapshot();
  if(bars.length!==5)return;
  return evaluateCapture({bars,at},'Price fell from high')
@@ -574,7 +575,7 @@ function confirmedSale(reason,vote,fill){
  const extraUSD=held*Math.max(0,price-entry*1.0025)*(1-feeRate());
  observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:fees-beforeFee,above_target_usd:extraUSD});
  rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;
- if(rows.length===roundLimit||cap<=0){stopGame();return}
+ if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
@@ -598,7 +599,7 @@ $('play').onclick=()=>{
  if(!broker.startRun())return;
  wall=Date.now();gameId=quote?.id??0;active=true;paused=false;
  if(!position)startObservedRound();
- else{setBlock();observe('Resume','Fresh interval');note='Resumed · Watching for the next trade.';if(ready()&&freshTrade())watch()}
+ else{setBlock();observe('Resume','Fresh interval');note='Resumed · Watching for the next trade.';if(ready())watch()}
  }
  render()
 };
