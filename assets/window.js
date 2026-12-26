@@ -73,6 +73,7 @@ function ingest(data){
    }else{queue.push(q);queued=true}
   }
   if(recovered){
+    chart=null; // Rebuild after inserting historical swaps.
    tape.sort((a,b)=>a.time-b.time||(a===quote?1:b===quote?-1:0));
    series=tape.slice(-85).map(q=>q.p);
    moves=tape.slice(-13).slice(1).map((q,i)=>Math.sign(q.p-tape.slice(-13)[i].p))
@@ -371,10 +372,29 @@ function rememberOlder(swaps){
  const from=secondCandles(all).slice(-6)[0]?.t;
  older=all.filter(q=>q.time>=from*1000)
 }
-function chartBars(){
- if(!older.length)return secondCandles(tape);
- const first=tape[0]?.time??Infinity;
- return secondCandles([...older.filter(q=>q.time<first),...tape])
+// The chart owns the candles. Keep each close's swap index for the Watcher.
+let chart=null;
+// Keep a reference to the chart candle holding the high in the latest five.
+function highestCandle(bars){
+ return bars.slice(-5).reduce((best,b)=>!best||b.h>=best.h?b:best,null)
+}
+function chartBars(){return chartData().bars}
+function chartData(){
+ if(!chart||chart.older!==older||chart.tape!==tape){
+  const first=tape[0]?.time??Infinity;
+  const swaps=older.filter(q=>q.time<first);
+  chart={older,tape,swaps,offset:swaps.length,bars:secondCandles(swaps),count:0}
+  chart.highBar=highestCandle(chart.bars)
+ }
+ while(chart.count<tape.length){
+  const swap=tape[chart.count++];
+  const bars=chart.bars;
+  appendCandle(bars,swap,chart.swaps.push(swap)-1);
+  const current=bars.at(-1);
+  if(!chart.highBar||current.h>=chart.highBar.h)chart.highBar=current;
+  else if(chart.highBar===bars.at(-6))chart.highBar=highestCandle(bars)
+ }
+ return chart
 }
 function prune(now){
  let i=0;while(i<tape.length&&tape[i].time<=now-300000)i++;
@@ -403,18 +423,19 @@ function quoteInterrupted(error){
 function accept(q){
  const m=Math.sign(q.p-quote.p);
  delta=(q.p/quote.p-1)*100;
- tape.push(q);prune(q.time);quote=q;price=q.p;
+ tape.push(q);prune(q.time);quote=q;
+ const data=chartData();
+ price=data.bars.at(-1).c;
  moves.push(m);moves=moves.slice(-12);series.push(price);series=series.slice(-85);
- if(active&&position&&q.id>gameId){
-  if(!ready())return
-  processSwap(q,m)
- }
+ if(active&&position)onChartUpdate(data,m)
 }
-function processSwap(q,m){
+function onChartUpdate(data,m){
+ const close=data.bars.at(-1),q=data.swaps[close.last];
+ if(q.id<=gameId||!ready())return;
  gameId=q.id;
  advanceClock(Math.min(Date.now(),q.time+feedDelay));
  roundSwaps++;if(riding)rideTrades++;block.n++;block[m>0?'up':m<0?'down':'flat']++;
- watch()
+ watch(data)
 }
 function call(){return -1}
 function fmt(n){return n.toLocaleString('en-US',{useGrouping:false,maximumSignificantDigits:7,minimumSignificantDigits:5})}
@@ -464,28 +485,11 @@ const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
  rideTrades=0;lastVote=null;
- high=low=price;waitSignaled=false;capturing=false;riding=dir===1;evidence=null
+ low=price;high=dir<0&&watching()?chartData().highBar.h:price;waitSignaled=false;capturing=false;riding=dir===1;evidence=null
 }
-// Use the same active seconds as chartBars, walking backwards only through
-// the latest five. Keep each close's swap index for the existing reversal test.
 function captureSnapshot(){
- const first=tape[0]?.time??Infinity;
- let offset=older.length;
- while(offset&&older[offset-1].time>=first)offset--;
- const at=i=>i<offset?older[i]:tape[i-offset];
- const bars=[];
- let i=offset+tape.length-1;
- while(i>=0&&bars.length<5){
-  const last=i,close=at(i).p,second=Math.floor(at(i).time/1000);
-  let peak=close,bottom=close;
-  do{
-   const p=at(i--).p;
-   peak=Math.max(peak,p);bottom=Math.min(bottom,p)
-  }while(i>=0&&Math.floor(at(i).time/1000)===second);
-  const open=i>=0?at(i).p:at(0).p;
-  bars.push({last,c:close,h:Math.max(open,peak),l:Math.min(open,bottom)})
- }
- return {bars:bars.reverse(),at}
+ const {bars,swaps}=chartData();
+ return {bars:bars.slice(-5),at:i=>swaps[i]}
 }
 let waitSignaled=false;
 function checkWait(snapshot){
@@ -517,7 +521,7 @@ function evaluateCapture({bars,at},reason){
  enterRide(decision);
  return true
 }
-function estimate(last=tape.length-1,at=i=>tape[i],side=dir,edge=side<0?low:high,mark=price){
+function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const n=Math.min(block.size,Math.floor(last/2));
  if(n<1)return null;
  function sample(end){
@@ -538,13 +542,15 @@ function estimate(last=tape.length-1,at=i=>tape[i],side=dir,edge=side<0?low:high
    (sign*recent.speed>0||sign*acceleration>0);
  return {n,turned,step,back,buy:recent.buy,sell:recent.sell,speed:recent.speed,acceleration}
 }
-function watch(){
+function watch(data=chartData()){
  const auto=watching(),review=riding&&elapsed>=reviewAt&&block.n>0,full=block.n>=block.size;
  if(review)reviewAt=300*(Math.floor(elapsed/300)+1);
  if(full)carry=block.remainder;
- if(price>high){high=price;if(riding)peakAt=elapsed}
+ if(auto&&dir<0)high=data.highBar.h;
+ else if(price>high){high=price;if(riding)peakAt=elapsed}
  if((dir<0&&!capturing)||price<low)low=price;
- evidence=dir<0&&auto?null:estimate();
+ // Use the chart's rolling swaps for velocity and flow, excluding older candles.
+ evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
  if(auto&&dir<0&&checkWait())return;
  if(auto&&block.n>0){
   if(riding){
@@ -578,12 +584,11 @@ function confirmedSale(reason,vote,fill){
 // Evaluate one current decision from the chart, never replay old swaps as orders.
 function startObservedRound(){
  if(!active||position||!ready()||over)return;
- price=quote.p;gameId=quote.id;
+ price=watching()?chartBars().at(-1).c:quote.p;gameId=quote.id;
  if(watching())pick=0;
  begin();
  if(watching()){
   const snapshot=captureSnapshot(),{bars}=snapshot;
-  high=Math.max(...bars.map(b=>b.h));
   low=Math.min(...bars.map(b=>b.l));
   checkWait(snapshot);
   if(!waitSignaled)evaluateCapture(snapshot,'Last five chart candles')
@@ -604,19 +609,20 @@ $('play').onclick=()=>{
 $('reset').onclick=()=>{if((units&&!simulated)||broker.busy)return;if((!position&&!active)||confirm('Reset this window and clear its results?'))reset()};
 // Display only seconds with trades. Carry the previous close into each body
 // so a single swap shows the price change without adding trades or volume.
+function appendCandle(bars,swap,index){
+ const t=Math.floor(swap.time/1000),p=swap.p;
+ let b=bars.at(-1);
+ if(!b||b.t!==t){
+  const open=b?.c??p;
+  b={t,o:open,h:open,l:open,c:p,volume:0};
+  bars.push(b)
+ }
+ b.h=Math.max(b.h,p);b.l=Math.min(b.l,p);b.c=p;b.last=index;
+ b.volume+=Math.abs(swap.flow||0)
+}
 function secondCandles(swaps){
  const bars=[];
- for(const swap of swaps){
-  const t=Math.floor(swap.time/1000),p=swap.p;
-  let b=bars.at(-1);
-  if(!b||b.t!==t){
-   const open=b?.c??p;
-   b={t,o:open,h:open,l:open,c:p,volume:0};
-   bars.push(b)
-  }
-  b.h=Math.max(b.h,p);b.l=Math.min(b.l,p);b.c=p;
-  b.volume+=Math.abs(swap.flow||0)
- }
+ swaps.forEach((swap,index)=>appendCandle(bars,swap,index));
  return bars
 }
 function drawCandles(g,w,h){
