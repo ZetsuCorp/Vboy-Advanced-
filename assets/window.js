@@ -485,20 +485,17 @@ const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
  rideTrades=0;lastVote=null;
- low=price;high=dir<0&&watching()?chartData().highBar.h:price;waitSignaled=false;capturing=false;riding=dir===1;evidence=null
+ low=price;high=dir<0&&watching()?chartData().highBar.h:price;capturing=false;riding=dir===1;evidence=null
 }
 function captureSnapshot(){
  const {bars,swaps}=chartData();
  return {bars:bars.slice(-5),at:i=>swaps[i]}
 }
-let waitSignaled=false;
 function checkWait(snapshot){
- if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return false;
- if(price>=high){waitSignaled=false;return false}
- if(waitSignaled||!freshTrade())return false;
+ if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return;
+ if(price>=high||!freshTrade())return;
  const {bars,at}=snapshot||captureSnapshot();
- if(bars.length!==5)return false;
- waitSignaled=true;
+ if(bars.length!==5)return;
  return evaluateCapture({bars,at},'Price fell from high')
 }
 function evaluateCapture({bars,at},reason){
@@ -590,8 +587,7 @@ function startObservedRound(){
  if(watching()){
   const snapshot=captureSnapshot(),{bars}=snapshot;
   low=Math.min(...bars.map(b=>b.l));
-  checkWait(snapshot);
-  if(!waitSignaled)evaluateCapture(snapshot,'Last five chart candles')
+  checkWait(snapshot) ?? evaluateCapture(snapshot,'Last five chart candles')
  }
 }
 $('play').onclick=()=>{
