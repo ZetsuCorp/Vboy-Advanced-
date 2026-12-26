@@ -256,7 +256,8 @@ amountInput.onchange=amountInput.oninput;
 let units=0,paid=0;
 let cap,rows,active,over,position,elapsed,total,fees,switches,realized,first,entry,stake,dir,why,note,pick,paused;
 // Observations only. No report action changes play or the swap queue.
-const goalText=net=>net>=.50?'Goal reached · '+money(net-.50)+' above goal':'$'+(.50-net).toFixed(4)+' to goal';
+const earningsGoal=0.10;
+const goalText=net=>net>=earningsGoal-1e-12?'Goal reached · '+money(Math.max(0,net-earningsGoal))+' above goal':'$'+(earningsGoal-net).toFixed(4)+' to goal';
 let reviewAt=300,waiting=0,peakAt=0;
 const voteKeys=['goal','distance','downturn','time_complete','velocity_complete'];
 function scoreVotes(goal,far,down,timeComplete,velocityComplete){
@@ -307,7 +308,7 @@ function record(event,reason,extra={}){
  fees_total:fees,units,cash:cap-stake,open_pnl:mark,balance:cap+mark,
  move_pct:entry?dir*(price-entry)/entry*100:0,above_target_usd:0,
  remaining_s:Math.max(0,300-elapsed),review_at_s:reviewAt,cumulative_net:cap+mark-startingAmount,
- goal_remaining:Math.max(0,startingAmount+.50-cap-mark),round_net:realized+mark,fill_usd:'',sale_net:'',fee_paid:0,...extra}
+ goal_remaining:Math.max(0,startingAmount+earningsGoal-cap-mark),round_net:realized+mark,fill_usd:'',sale_net:'',fee_paid:0,...extra}
 }
 function observe(...args){journal.push(record(...args))}
 function reportStats(){
@@ -784,7 +785,7 @@ function render(){
  const firstSlot=Math.max(0,Math.min(n-10,roundLimit-20));
  $('slots').innerHTML=Array.from({length:Math.min(20,roundLimit)},(_,offset)=>{const i=firstSlot+offset;let r=rows[i];return '<div class="tile '+(r?col(r.net):i===n?'v':'')+'">'+(r?r.net>0?'✓':'×':i+1)+'</div>'}).join('');
  put('complete',n+' / '+roundLimit+' complete');put('fast',rows.filter(r=>r.t<=300).length+' rides within five minutes');
- $('earnbar').style.width=Math.min(100,Math.max(0,e*200))+'%';put('fees','Fees $'+fees.toFixed(4));
+ $('earnbar').style.width=Math.min(100,Math.max(0,e/earningsGoal*100))+'%';put('fees','Fees $'+fees.toFixed(4));
  put('note',over||recovering?note:!ok||active&&!position?feedStatus():!active&&!position&&!pick?'Ready. Press Play to start the watcher or choose your opening move.':note);
  $('hist').innerHTML=rows.slice().reverse().map((r,i)=>'<tr><td>'+(n-i)+'</td><td>'+(r.first<0?'SOL':side(r.first))+'</td><td>'+'SELL'+'</td><td>'+r.sw+'</td><td>'+clock(r.t)+'</td><td class="'+col(r.net)+'">'+money(r.net)+'</td></tr>').join('')||'<tr><td colspan="6">No completed rounds yet</td></tr>';
  broker.render();graph('chart',series,false);graph('day',price?[...daily,price]:daily,true)
