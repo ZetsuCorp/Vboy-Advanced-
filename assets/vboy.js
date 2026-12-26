@@ -394,33 +394,5 @@ const broker=(()=>{
   }
   finally{busy=false;render()}
  }
- // Allow-list only public display data and game amounts. Never export credentials or quotes.
- function copyState(){
-  if(!unlocked()||!account)return null;
-  return structuredClone({balance:account.balances.SOL,address:$('funds').textContent,
-   rawHeld,decimals,overhead:run?.overhead,rate,displayRate,allocation,solEntry,game,lastOverhead})
- }
- async function copyHistory(){
-  if(!unlocked()||!account)return [];
-  const data=await call(wallet,{action:'history'});
-  if(!unlocked()||data.address!==owner||!Array.isArray(data.history))return [];
-  return data.history.map(row=>[row.blockTime?new Date(row.blockTime*1000).toLocaleString():'',
-   row.success?row.details?.type||'Confirmed':'Failed',row.details?.tokenChanges?.map(t=>t.amount+' '+t.symbol).join(' '),
-   row.signature.slice(0,12)+'…'+row.signature.slice(-6)].join(' · '));
- }
- // This bridge only requests quotes. Never forward a transaction or approval proof.
- async function simulationQuote(side,target,amount){
-  check(unlocked()&&account,'Unlock the original VBA wallet to request quotes.');
-  check(validMint(target)&&target!==market.assets[0].mint&&uint(amount)&&amount.length<=20&&BigInt(amount)>0n,'Invalid quote request.');
-  check(side==='buy'||side==='sell','Quotes only.');
-  const buying=side==='buy';
-  const q=await call(buying?'vboy-advanced-quote':'vboy-simulator-sale-quote',
-   buying?{action:'quote',mint:target,lamports:amount}:{action:'quote',mint:target,inputTokenRaw:amount});
-  check(unlocked()&&q.wallet===owner&&q.mint===target&&q.token===target,'Wallet or mint mismatch.');
-  const fields=['mint','token','route','tokenDecimals','networkFeeLamports','slippagePercent','expiresAt',
-   'inputLamports','expectedTokenRaw','solLimitLamports','maxWalletDebitLamports','accountRentLamports','estimatedWalletDebitLamports',
-   'inputTokenRaw','expectedSolLamports','minSolLamports'];
-  return Object.fromEntries(fields.map(k=>[k,q[k]]))
- }
- return {pressButton,setMintDecimals,copyState,copyHistory,simulationQuote,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy||!!pending}}
+ return {pressButton,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy||!!pending}}
 })();

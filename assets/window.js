@@ -88,7 +88,6 @@ function drain(){
  }
  prune(now);
  synced=collectionStart!==null&&now>=collectionStart+300000;
- if(recovering)recoverFeed();
 }
 // Share one read per pool per poll interval. Each tab still ingests its own copy.
 let swapRead;
@@ -111,10 +110,6 @@ async function fetchSwaps(address){
  throw Error('Swap feed unavailable')
 }
 async function readSwaps(){
- if(simulated){
-  const shared=await broker.readSwaps(pool);
-  return shared??fetchSwaps(pool)
- }
  const now=Date.now();
  if(swapRead?.pool===pool&&now<swapRead.until)return swapRead.job;
  const read={pool,until:now+10000,job:fetchSwaps(pool)};
@@ -162,7 +157,7 @@ async function resolveMint(){
   const x=r.data.find(x=>sideOf(x)&&validMint(x.attributes.address));
   if(!x){feedNote='No indexed Solana pool for this mint. Check the address.';return}
   const t=r.included?.find(x=>x.id===id)?.attributes||{},a=x.attributes;
-  if(!simulated)broker.setMintDecimals(t.decimals);
+  broker.setMintDecimals(t.decimals);
   coin=t.symbol||mint.slice(0,6);venue=x.relationships.dex.data.id;leg=sideOf(x);pool=a.address;
   collectionStart=feedNow();synced=false;
   document.title=(simulated?'Round simulator · ':'VBoy Advanced · ')+coin;
@@ -185,7 +180,6 @@ function marketSetup(){
   if(code===mint&&pool)return;
   if(broker.busy||units){put('inputError','Finish the current order or position before changing tokens.');return}
   if((active||position||rows.length)&&!confirm('Load another token and reset this window?')){$('coin').value=mint;return}
-  if(simulated&&!broker.beforeLoad(code))return;
   location.search='?mint='+encodeURIComponent(code)
  };
  if(pool)return;
@@ -338,7 +332,7 @@ function reportHTML(){
  return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Window report · '+esc(coin)+'</title>'+
  '<style>body{font:14px/1.45 system-ui;color:#211733;margin:4%;max-width:1100px;overflow-wrap:anywhere}h1,h2{margin-bottom:4px;color:#542a8d}button{float:right;background:#542a8d;color:white;border:0;border-radius:8px;padding:12px;cursor:pointer}table{border-collapse:collapse;font:12px/1.4 system-ui;font-variant-numeric:tabular-nums;width:100%}td,th{border-bottom:1px solid #e1dbea;text-align:right;padding:6px}th{color:#542a8d}tr{break-inside:avoid}h2{break-after:avoid}small{display:block}section{overflow:auto} @media print{button{display:none}body{margin:0;font-size:10pt}section{overflow:visible}table{font-size:8pt}td,th{padding:4px} @page{size:landscape;margin:12mm}}</style>'+
  '<button onclick="window.print()">Print / Save PDF</button><b>THE WINDOW GAME · VBOY ADVANCED · '+(simulated?'SIMULATION · FAKE SOL':'WALLET')+'</b><h1>'+esc(coin)+' · Window report</h1>'+
- '<small>'+esc(venue)+' · Solana · '+(simulated?'Simulator · quoted fills':'VBoy wallet')+' · provider timestamps · '+stamp+'<br>Mint '+esc(mint)+'<br>Pool '+esc(pool)+'</small>'+
+ '<small>'+esc(venue)+' · Solana · '+(simulated?'Simulator · estimated fills':'VBoy wallet')+' · provider timestamps · '+stamp+'<br>Mint '+esc(mint)+'<br>Pool '+esc(pool)+'</small>'+
  '<h2>'+rows.length+' / '+roundLimit+' closed · '+clock(total)+' in play</h2>'+summaryLine()+
  '<p>Starting balance $'+startingAmount.toFixed(4)+' · Current $'+(cap+mark).toFixed(4)+' · Fees $'+fees.toFixed(4)+' · '+s.sw+' switches in closed rounds · '+goalText(cap+mark-startingAmount)+'</p>'+
  (position?'<p>Round '+(rows.length+1)+' open · '+(dir===1?'BUY':'SOL')+' · '+switches+' switches · Realized '+money(realized)+' · Open '+money(mark)+'</p>':'')+
@@ -375,7 +369,7 @@ const live=()=>lastSuccess>0&&Date.now()-lastSuccess<30000;
 const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
 const freshTrade=()=>live()&&quote&&quote.time<=feedNow()&&feedNow()-quote.time<30000;
 const dayOpenReady=()=>opening>0&&dateKey===dayKey(feedNow());
-const ready=()=>synced&&quote&&(!simulated&&watching()||live()&&tape.length>0&&dayOpenReady());
+const ready=()=>synced&&quote&&(watching()||live()&&tape.length>0&&dayOpenReady());
 function setBlock(){
  prune(feedNow());
  blockVolume=tape.length;
@@ -388,35 +382,14 @@ function quoteInterrupted(error){
  const reason=error.message||'Quote unavailable';
  if(!position||over||rows.length>=roundLimit||!watching()||
     !/failed to fetch|failed to send a request|networkerror|network request failed|timed? ?out|timeout|feed or wallet unavailable|feed or PIN expired|SOL price unavailable|quote expired|quote service HTTP (429|5\d\d)|wallet or account state changed|wallet state changed|ExceededSlippage|Recent priority fee estimate unavailable|Network fee unavailable/i.test(reason))return false;
- if(!simulated)return active;
- gameId=quote.id;wall=Date.now();paused=false;active=!!ready();recovering=!active;
- note=active?'Watching for the next swap.':'Waiting for fresh swaps.';
- return true
-}
-function stopForGap(){
- if(!active||!position||over||rows.length>=roundLimit)return;
- active=false;paused=recovering=true;
- observe('Pause','Feed gap');
- note='Feed interrupted. Waiting for a fresh swap to continue automatically.'
-}
-function recoverFeed(){
- // Only an unfinished job interrupted by the feed can restart itself.
- if(!recovering||over||rows.length>=roundLimit||!position||!ready()||quote.id<=gameId)return;
- recovering=paused=false;active=true;wall=Date.now();
- setBlock();
- note='Feed restored. Continuing round '+(rows.length+1)+'.';
- observe('Resume','Automatic feed recovery');
- // Score the recovery swap exactly once, including a drop during the gap.
- processSwap(quote,Math.sign(delta))
+ return active
 }
 function accept(q){
- if(simulated&&active&&position&&Date.now()-wall>15000)stopForGap();
  const m=Math.sign(q.p-quote.p);
  delta=(q.p/quote.p-1)*100;
  tape.push(q);prune(q.time);quote=q;price=q.p;
  moves.push(m);moves=moves.slice(-12);series.push(price);series=series.slice(-85);
- if(recovering)recoverFeed();
- else if(active&&position&&q.id>gameId){
+ if(active&&position&&q.id>gameId){
   if(!ready())return
   processSwap(q,m)
  }
@@ -456,8 +429,7 @@ function begin(){
 }
 function enterRide(reason){
  if(!active||!position||units||!ready()||!freshTrade())return;
- if(simulated)broker.order(true,reason,null);
- else broker.pressButton(true,reason,null)
+ broker.pressButton(true,reason,null)
 }
 function confirmedBuy(reason,fill){
  // Compare market movement with the execution price. Keep fees and rent in wallet P&L.
@@ -529,8 +501,7 @@ function watch(){
 }
 function finishSale(reason,vote=null){
  if(!active||!units||!freshTrade())return;
- if(simulated)broker.order(false,reason,vote);
- else broker.pressButton(false,reason,vote)
+ broker.pressButton(false,reason,vote)
 }
 function confirmedSale(reason,vote,fill){
  const mark=price;price=fill.proceeds/units;high=Math.max(high,price);
@@ -544,15 +515,6 @@ function confirmedSale(reason,vote,fill){
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
-function manual(d){
- if(!simulated)return;
- if(watching()||!ready()||!freshTrade()||over)return;
- if(!position&&d<0)return;
- if(!position){pick=d;note='Opening choice saved. Press Play.'}
- else if(active&&dir!==d){advanceClock(Date.now());price=quote.p;if(d<0)finishSale('Manual');else enterRide('Manual')}
- render()
-}
-if(simulated){$('buy').onclick=()=>manual(1);$('sell').onclick=()=>manual(-1)}
 // Play can arm WAIT before a trade exists. Never invent a price or replay the initial batch.
 function startObservedRound(){
  if(!active||position||!ready()||over)return;
@@ -625,9 +587,8 @@ function render(){
  put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
  let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
  $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());
- if(simulated)$('buy').disabled=$('sell').disabled=invalidRounds||invalidAmount||!ok||!freshTrade()||over||paused;
  put('play',active||recovering?'Ⅱ Pause':paused?'▶ Resume':'▶ Play');
- put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · Wallet · '+broker.mode()+'.');
+ put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · '+(simulated?'Fake SOL':'Wallet')+' · '+broker.mode()+'.');
  $('moves').innerHTML=Array.from({length:12},(_,i)=>{let m=moves[i];return '<span class="tile '+(m?col(m):'')+'">'+(m?m>0?'↑':'↓':m===0?'–':'·')+'</span>'}).join('');
  const b=block||{up:0,down:0,flat:0,n:0,size:0};
  put('rolling',tail||synced?tape.length.toLocaleString():'—');
@@ -661,7 +622,6 @@ function advanceClock(at){
 }
 function update(){
  let now=Date.now();drain();poll();
- if(simulated&&active&&position&&(!live()||now-wall>15000))stopForGap();
  startObservedRound();
  advanceClock(now);
  if(!historyBusy&&(now-historyStamp>300000||dateKey!==dayKey(feedNow()))&&now-lastHistoryTry>12000){lastHistoryTry=now;historyData()}
@@ -670,7 +630,7 @@ function update(){
 let lastHistoryTry=Date.now();
 function bootWindow(){
  broker.init();
- if(simulated){reset();broker.restore();marketSetup()}else{marketSetup();reset()}
+ marketSetup();reset()
  setInterval(update,1000);window.addEventListener('resize',render)
 }
-if(simulated)broker.receive(bootWindow);else bootWindow();
+bootWindow();
