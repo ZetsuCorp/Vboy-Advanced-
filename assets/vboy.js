@@ -26,19 +26,19 @@ const broker=(()=>{
  }
  function fromUSD(){solEntry=false;syncInputs()}
  // Keep confirmed game totals independent of the wallet's rolling history.
- const emptyGame=()=>({spent:0n,received:0n,closedCost:0n,spentUSD:0,receivedUSD:0,closedUSD:0});
+ const emptyGame=()=>({spent:0n,received:0n,openCost:0n,closedCost:0n,spentUSD:0,receivedUSD:0,closedUSD:0});
  let game=emptyGame(),displayRate=0;
  function recordWalletFill(buying,lamports,usd,quoteRate){
   displayRate=quoteRate;
   if(buying){
-   game.spent+=lamports;
+   game.spent+=lamports;game.openCost=lamports;
    game.spentUSD+=usd;
   }else{
    game.received+=lamports;
    game.receivedUSD+=usd;
-   // A verified sale closes the entire lot, so open purchases never count as losses.
-   game.closedCost=game.spent;
-   game.closedUSD=game.spentUSD;
+   // Cost of any unsold remainder stays outside realized results.
+   game.closedCost+=game.openCost;game.openCost=0n;
+   game.closedUSD+=stake;
   }
  }
  function displayWallet(show){
@@ -140,7 +140,7 @@ const broker=(()=>{
   if(busy||pending){
    $('extend').disabled=amountInput.disabled=roundInput.disabled=true;
   }
-  const size=allocation??entered();
+  const size=entered();
   $('solAmount').disabled=amountInput.disabled||!rate;
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',ok?account.balances.SOL+' SOL':'—');
@@ -173,6 +173,8 @@ const broker=(()=>{
   finally{checking=false;render()}
  }
  function init(){
+  $('buy').onclick=()=>buttonOrder(true);
+  $('sell').onclick=()=>buttonOrder(false);
   asset=validMint(mint)&&mint!==market.assets[0].mint;
   if(mint)coin=mint.slice(0,6);
   if(mint)$('practice').href='window-game/?mint='+encodeURIComponent(mint);
@@ -209,7 +211,7 @@ const broker=(()=>{
   if(!run)run={limit:roundLimit,overhead:units?lastOverhead:null,mint,session:token};
   return run.session===token&&run.mint===mint&&run.limit===roundLimit
  }
- // Position is the available balance. Trade Value determines the manual sale size.
+ // Position is the available balance. Trade Value determines the sale size.
  let mintDecimals=null;
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
@@ -244,17 +246,19 @@ const broker=(()=>{
   const free=available-rawHeld;
   return {quantity,roundQuantity:quantity>free?quantity-free:0n}
  }
- function manualOrder(buying){
-  if(busy||pending||checking||!asset||!unlocked()||!account)return;
-  if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
-  if(!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  return order(buying,'Manual',null,true)
+ // A click dispatches synchronously. Never carry a signal into a later user click.
+ let signal=null;
+ function pressButton(buying,reason,vote){
+  const button=$(buying?'buy':'sell');
+  if(button.disabled||signal||!active||!watching()||!run)return;
+  signal={buying,reason,vote};
+  try{button.click()}finally{signal=null}
  }
- async function quoteOrder(buying,direct){
-  const [b,sol]=await Promise.all([balance(),direct&&rate>0?rate:market.solPrice()]);
+ async function quoteOrder(buying){
+  const lamports=entered();
+  const [b,sol]=await Promise.all([balance(),rate>0?rate:market.solPrice()]);
   check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  const lamports=direct?entered():allocation;
-  const {quantity,roundQuantity}=direct&&!buying?await saleSize(b[mint],sol,lamports):{quantity:rawHeld,roundQuantity:rawHeld};
+  const {quantity,roundQuantity}=buying?{quantity:0n,roundQuantity:0n}:await saleSize(b[mint],sol,lamports);
   check(buying?lamports>0n&&raw(b.SOL,9)>=lamports:quantity>0n,'Insufficient SOL or token balance.');
 
   const q=await call(buying?'vboy-advanced-quote':sale,
@@ -265,9 +269,9 @@ const broker=(()=>{
   check(q.expiresAt>Date.now(),'Quote expired.');
   check(raw(b.SOL,9)>=BigInt(buying?q.maxWalletDebitLamports:q.networkFeeLamports),'Insufficient SOL including fees and account rent.');
   if(buying)check(q.inputLamports===String(lamports)&&BigInt(q.expectedTokenRaw)>0n,'Purchase size mismatch.');
-  else check(q.tokenDecimals===(direct?mintDecimals:decimals)&&BigInt(q.inputTokenRaw)===quantity&&raw(b[mint],q.tokenDecimals)>=quantity&&BigInt(q.minSolLamports)>0n,'Sale size differs from the requested balance.');
-  const usd=String(buying?Number(lamports)/1e9*sol:direct?Number(q.expectedSolLamports)/1e9*sol:units*price);
-  return {q,usd,sol,roundQuantity}
+  else check(q.tokenDecimals===mintDecimals&&BigInt(q.inputTokenRaw)===quantity&&raw(b[mint],q.tokenDecimals)>=quantity&&BigInt(q.minSolLamports)>0n,'Sale size differs from the requested balance.');
+  const usd=String(buying?Number(lamports)/1e9*sol:Number(q.expectedSolLamports)/1e9*sol);
+  return {q,usd,sol,roundQuantity,lamports}
  }
  async function reconcile(){
   const p=pending;
@@ -296,17 +300,19 @@ const broker=(()=>{
   }
   let changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
   let gameFlow=Math.abs(flow);
-  if(p.direct){
-   const sold=p.roundQuantity;
+  // Close only the round's share of a Watcher sale. Remaining tokens stay in Position.
+  if(!p.buying){
+   const sold=p.direct?p.roundQuantity:(count<rawHeld?count:rawHeld);
    feeLamports=feeLamports*sold/count;fee=Number(feeLamports)/1e9*p.sol;
    changeLamports=changeLamports*sold/count;
    const received=changeLamports-feeLamports;
    gameFlow=Number(received)/1e9*p.sol;
-   if(sold<rawHeld){
+   if(p.direct&&sold<rawHeld){
     // A partial fill reduces the open cost basis without closing the round.
     const fraction=Number(sold)/Number(rawHeld);
     const cost=stake*fraction,net=gameFlow-cost;
-    game.closedCost+=(game.spent-game.closedCost)*sold/rawHeld;
+    const basis=game.openCost*sold/rawHeld;
+    game.closedCost+=basis;game.openCost-=basis;
     game.closedUSD+=cost;game.received+=received;game.receivedUSD+=gameFlow;
     allocation+=received;displayRate=p.sol;
     rawHeld-=sold;units=Number(rawHeld)/10**decimals;
@@ -316,9 +322,14 @@ const broker=(()=>{
     await balance();
     return
    }
+   if(sold<rawHeld){
+    const fraction=Number(sold)/Number(rawHeld);
+    game.openCost=game.openCost*sold/rawHeld;
+    stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
+   }
   }
   rawHeld=p.buying?count:0n;decimals=p.decimals;
-  if(p.buying)lastOverhead=p.overhead;
+  if(p.buying){lastOverhead=p.overhead;allocation=BigInt(p.inputLamports)}
   allocation+=(p.buying?-changeLamports:changeLamports)-feeLamports;
   recordWalletFill(p.buying,p.buying?changeLamports+feeLamports:changeLamports-feeLamports,gameFlow,p.sol);
   const fill={qty,fee,cost:-flow,proceeds:gameFlow,signature:p.signature,tradePrice:(-flow-fee-p.rent)/qty};
@@ -334,12 +345,17 @@ const broker=(()=>{
   message('Confirmed '+(p.buying?'purchase':'sale')+' · '+coin+' · See wallet history.');
   await balance()
  }
- async function order(buying,reason,vote,direct=false){
-  if(busy||pending||(!direct&&!active)||!asset||!unlocked())return;
+ async function buttonOrder(buying){
+  if($(buying?'buy':'sell').disabled||busy||pending||checking||!asset||!unlocked()||!account)return;
+  const direct=!signal;
+  if(signal&&(signal.buying!==buying||!active||!watching()))return;
+  const {reason,vote}=signal||{reason:'Manual',vote:null};
+  if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
+  if(!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   let reading=true;
   busy=true;message('Requesting '+coin+' quote…');render();
   try{
-   const {q,usd,sol,roundQuantity}=await quoteOrder(buying,direct);
+   const {q,usd,sol,roundQuantity,lamports}=await quoteOrder(buying);
    check((direct||ready()&&freshTrade())&&unlocked(),direct?'Unlock the wallet to trade.':'Feed or wallet unavailable. Resume to request a new quote.');
    if(!direct&&watching()){
     check(run&&run.session===token&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
@@ -348,15 +364,15 @@ const broker=(()=>{
      const maximum=BigInt(q.maxWalletDebitLamports);
      const tradeLimit=BigInt(q.solLimitLamports);
      const costs=BigInt(q.networkFeeLamports)+BigInt(q.accountRentLamports);
-     check(tradeLimit>0n&&tradeLimit<=(allocation*103n+99n)/100n&&maximum<=tradeLimit+costs,'Quote exceeds the trade limit plus fees and rent.');
-     if(run.overhead===null)run.overhead=maximum>allocation?maximum-allocation:0n;
-     check(maximum<=allocation+run.overhead,'Maximum debit exceeds the run limit. Trading paused.');
+     check(tradeLimit>0n&&tradeLimit<=(lamports*103n+99n)/100n&&maximum<=tradeLimit+costs,'Quote exceeds the trade limit plus fees and rent.');
+     if(run.overhead===null)run.overhead=maximum>lamports?maximum-lamports:0n;
+     check(maximum<=lamports+run.overhead,'Maximum debit exceeds the run limit. Trading paused.');
     }
     else check(BigInt(q.minSolLamports)>BigInt(q.networkFeeLamports),'Sale minimum does not cover its network fee.');
    }
    check((direct||ready()&&freshTrade())&&unlocked()&&Date.now()<q.expiresAt,direct?'Quote or PIN expired. Request a new quote.':'Quote, feed or PIN expired. Resume for a new quote.');
    reading=false;
-   pending={buying,reason,vote,sol,direct,roundQuantity,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),overhead:buying&&!direct?BigInt(q.maxWalletDebitLamports)-allocation:0n,decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
+   pending={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),overhead:buying&&!direct?BigInt(q.maxWalletDebitLamports)-lamports:0n,decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
    message('Submitting to VBoy…');
    const response=await call(buying?wallet:sale,{action:buying?'buy-token':'sell-token',quote:{...q,usd}});
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response.signature||''),'No valid signature. Check wallet history.');
@@ -406,5 +422,5 @@ const broker=(()=>{
    'inputTokenRaw','expectedSolLamports','minSolLamports'];
   return Object.fromEntries(fields.map(k=>[k,q[k]]))
  }
- return {manualOrder,setMintDecimals,copyState,copyHistory,simulationQuote,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,order,get busy(){return busy||!!pending}}
+ return {pressButton,setMintDecimals,copyState,copyHistory,simulationQuote,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy||!!pending}}
 })();

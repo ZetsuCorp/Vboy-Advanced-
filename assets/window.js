@@ -456,7 +456,8 @@ function begin(){
 }
 function enterRide(reason){
  if(!active||!position||units||!ready()||!freshTrade())return;
- broker.order(true,reason,null)
+ if(simulated)broker.order(true,reason,null);
+ else broker.pressButton(true,reason,null)
 }
 function confirmedBuy(reason,fill){
  // Compare market movement with the execution price. Keep fees and rent in wallet P&L.
@@ -527,7 +528,9 @@ function watch(){
  observe('Hold',(review?'5 min · ':'')+(auto?phase()+' · waiting':'Watcher off'));setBlock()
 }
 function finishSale(reason,vote=null){
- if(active&&units&&freshTrade())broker.order(false,reason,vote)
+ if(!active||!units||!freshTrade())return;
+ if(simulated)broker.order(false,reason,vote);
+ else broker.pressButton(false,reason,vote)
 }
 function confirmedSale(reason,vote,fill){
  const mark=price;price=fill.proceeds/units;high=Math.max(high,price);
@@ -542,14 +545,14 @@ function confirmedSale(reason,vote,fill){
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 function manual(d){
- if(!simulated)return broker.manualOrder(d===1);
+ if(!simulated)return;
  if(watching()||!ready()||!freshTrade()||over)return;
  if(!position&&d<0)return;
  if(!position){pick=d;note='Opening choice saved. Press Play.'}
  else if(active&&dir!==d){advanceClock(Date.now());price=quote.p;if(d<0)finishSale('Manual');else enterRide('Manual')}
  render()
 }
-$('buy').onclick=()=>manual(1);$('sell').onclick=()=>manual(-1);
+if(simulated){$('buy').onclick=()=>manual(1);$('sell').onclick=()=>manual(-1)}
 // Play can arm WAIT before a trade exists. Never invent a price or replay the initial batch.
 function startObservedRound(){
  if(!active||position||!ready()||over)return;
@@ -671,4 +674,3 @@ function bootWindow(){
  setInterval(update,1000);window.addEventListener('resize',render)
 }
 if(simulated)broker.receive(bootWindow);else bootWindow();
-
