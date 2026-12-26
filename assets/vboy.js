@@ -1,5 +1,5 @@
 'use strict';
-// VBoy's existing PIN, wallet and DEX controllers. No credential is stored.
+// Trading controller. The standalone wallet session is private.
 const broker=(()=>{
  const owner='9NNkw2LLC9Xx9vxzTxfUj3hYvopMLNnfeL3A5uXjbJtT';
  const wallet='vboy-advanced-wallet',sale='vboy-advanced-sale';
@@ -27,9 +27,9 @@ const broker=(()=>{
  function fromUSD(){solEntry=false;syncInputs()}
  // Keep confirmed game totals independent of the wallet's rolling history.
  const emptyGame=()=>({spent:0n,received:0n,openCost:0n,closedCost:0n,spentUSD:0,receivedUSD:0,closedUSD:0});
- let game=emptyGame(),displayRate=0;
+ let game=emptyGame();
  function recordWalletFill(buying,lamports,usd,quoteRate){
-  displayRate=quoteRate;
+  
   if(buying){
    game.spent+=lamports;game.openCost=lamports;
    game.spentUSD+=usd;
@@ -41,25 +41,6 @@ const broker=(()=>{
    game.closedUSD+=stake;
   }
  }
- function displayWallet(show){
-  $('walletGrid').hidden=!show;
-  if(!show)return;
-  const dollars=value=>value.toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:Math.abs(value)<0.01?6:4});
-  const sol=value=>{
-   const n=value<0n?-value:value;
-   const fraction=String(n%1000000000n).padStart(9,'0').replace(/0+$/,'');
-   return (value<0n?'−':'')+String(n/1000000000n)+(fraction?'.'+fraction:'')+' SOL'
-  };
-  put('walletSOL',account.balances.SOL+' SOL');
-  put('walletUSD',displayRate>0?'≈ '+dollars(Number(account.balances.SOL)*displayRate):'USD unavailable');
-  put('spentUSD',dollars(game.spentUSD));
-  put('spentSOL',sol(game.spent));
-  put('receivedUSD',dollars(game.receivedUSD));
-  put('receivedSOL',sol(game.received));
-  const earned=game.receivedUSD-game.closedUSD;
-  put('netUSD',dollars(earned),earned?col(earned):'');
-  put('netSOL',sol(game.received-game.closedCost));
- }
  function clearAllocation(){endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  let run=null,lastOverhead=0n;
  function endRun(){run=null}
@@ -70,7 +51,8 @@ const broker=(()=>{
   return true
  }
  const unlocked=()=>!!token&&until>Date.now();
- const message=(s)=>put('walletStatus',s);
+ let orderStatus='';
+ const message=s=>{orderStatus=s};
  const check=(v,s)=>{if(!v)throw Error(s)};
  const uint=x=>typeof x==='string'&&/^\d+$/.test(x);
  function raw(value,d){
@@ -94,41 +76,18 @@ const broker=(()=>{
   const data=await call(wallet,{action:'evaluate',mint:asset?mint:null});
   check(unlocked()&&data.address===owner&&(asset?['SOL',mint]:['SOL']).every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
   account=data;
-  put('funds',owner.slice(0,5)+'…'+owner.slice(-5));
   return data.balances
  }
  async function history(){
   const data=await call(wallet,{action:'history'});
   check(unlocked()&&data.address===owner&&Array.isArray(data.history),'History unavailable.');
-  const log=$('walletLog');log.replaceChildren();
-  for(const row of data.history){
-   const a=document.createElement('a');
-   a.href='https://solscan.io/tx/'+encodeURIComponent(row.signature);
-   a.target='_blank';a.rel='noopener noreferrer';
-   a.textContent=[row.blockTime?new Date(row.blockTime*1000).toLocaleString():'',row.success?row.details?.type||'Confirmed':'Failed',row.details?.tokenChanges?.map(t=>t.amount+' '+t.symbol).join(' '),row.signature.slice(0,12)+'…'].join(' · ');
-   log.append(a)
-  }
-  if(!data.history.length)log.textContent='No transactions found.';
   return data.history
  }
  function pause(){
   active=recovering=false;paused=!!position;
  }
- function lock(){
-  endRun();
-  pause();token='';until=0;account=null;put('funds','');$('walletLog').replaceChildren();
-  displayRate=0;displayWallet(false);
-  message('Wallet locked.'+(pending?' Unlock to verify the last order.':''))
- }
  function controls(){
-  if(token&&!unlocked())lock();
   const ok=unlocked()&&account;
-  displayWallet(!!ok);
-  $('unlock').hidden=!!ok;
-  $('refresh').hidden=$('records').hidden=$('lock').hidden=!ok;
-  $('lock').disabled=busy;
-  $('refresh').disabled=busy||checking;
-  $('refresh').textContent=pending?'Verify order':'Refresh';
   const blocked=!ok||!asset||busy||pending||checking;
   if(blocked)$('play').disabled=true;
   $('buy').disabled=!!blocked||entered()<=0n||(!solEntry&&!parseAmount(amountInput.value));
@@ -145,32 +104,14 @@ const broker=(()=>{
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',ok?account.balances.SOL+' SOL':'—');
   put('nextSol',units?'After sale':over?'Complete':size>0n?toSOL(size):'—');
-  put('route',asset?'SOL → '+coin+' → SOL · Pump.fun and PumpSwap':'');
   if(!units&&!active&&!recovering&&(!rate||size<=0n||!ok||size>raw(account.balances.SOL,9))){
    $('play').disabled=true;
   }
   if(ok&&size>raw(account.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
   if(pending||busy&&!watching()){
-   put('side',pending?'VERIFY':'QUOTE','big y');put('reason',$('walletStatus').textContent);
+   put('side',pending?'VERIFY':'QUOTE','big y');put('reason',orderStatus);
   }
- }
- async function refresh(){
-  if(checking||busy)return;
-  checking=true;
-  try{
-   await balance();
-   if(!pending){
-    displayRate=0;
-    rate=await market.solPrice();
-    check(Number.isFinite(rate)&&rate>0,'SOL price unavailable. Refresh to retry.');
-    displayRate=rate;
-    syncInputs()
-   }
-   if(pending)await reconcile();
-   else message(asset?'Ready · '+coin+' · '+mode():'Enter a Solana token mint to trade with SOL.')
-  }catch(e){message(e.message)}
-  finally{checking=false;render()}
  }
  function init(){
   $('buy').onclick=()=>buttonOrder(true);
@@ -180,30 +121,13 @@ const broker=(()=>{
   if(mint)$('practice').href='window-game/?mint='+encodeURIComponent(mint);
   if(mint&&!asset)message('Use a token mint. SOL is the payment asset.');
   $('solAmount').oninput=()=>{solEntry=true;syncInputs()};
-  $('unlock').onsubmit=async e=>{
-   e.preventDefault();if($('unlockBtn').disabled)return;
-   const pin=$('pin').value.toUpperCase();$('pin').value='';
-   if(!/^\d{4}[A-Z]$/.test(pin))return message('Enter four digits and one letter.');
-   $('unlockBtn').disabled=true;message('Verifying PIN…');
-   try{
-    const d=await call('vboy-lock',{pin});
-    check(d.unlock&&Number.isFinite(d.expiresAt)&&d.expiresAt>Date.now(),'Unlock unavailable.');
-    token=d.unlock;until=d.expiresAt;await refresh()
-   }catch(e){message(e.message)}
-   finally{$('unlockBtn').disabled=false}
-  };
   $('watch').onchange=()=>{
    endRun();if(watching())pick=0;
    if((active&&!position)||(position&&watching())){pause();message('Resume to start the watcher.')}
    render()
   };
-  $('lock').onclick=()=>{lock();render()};
-  $('refresh').onclick=refresh;
-  $('records').ontoggle=()=>{if($('records').open)history().catch(e=>put('walletLog',e.message))};
   window.addEventListener('beforeunload',e=>{if(units||busy||pending){e.preventDefault();e.returnValue=''}});
-  window.addEventListener('pagehide',lock);
  }
- // Play uses the existing unlocked VBoy session. Only order signals request quotes.
  function startRun(){
   if(busy||checking||pending||!asset||!unlocked()||!account||!canPlay())return false;
   if(!position)allocation=entered();
@@ -293,7 +217,7 @@ const broker=(()=>{
   setMintDecimals(p.decimals);
   if(p.direct&&(p.buying||!p.roundQuantity)){
    // A wallet-only fill must never start a round or arm the Watcher.
-   pending=null;displayRate=p.sol;
+   pending=null;
    message('Confirmed '+(p.buying?'purchase':'sale')+' · '+mint+' · See wallet history.');
    await balance();
    return
@@ -314,7 +238,7 @@ const broker=(()=>{
     const basis=game.openCost*sold/rawHeld;
     game.closedCost+=basis;game.openCost-=basis;
     game.closedUSD+=cost;game.received+=received;game.receivedUSD+=gameFlow;
-    allocation+=received;displayRate=p.sol;
+    allocation+=received;
     rawHeld-=sold;units=Number(rawHeld)/10**decimals;
     stake-=cost;paid*=1-fraction;cap+=net;realized+=net;fees+=fee;
     pending=null;
