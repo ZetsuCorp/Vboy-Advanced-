@@ -282,10 +282,8 @@ function voteTable(events,table){
    evaluations.map(e=>[e.round,e.swap_utc.slice(11,19),...voteKeys.map(k=>e[k+'_answer']+' '+e[k+'_pct']+'%'),e.score_pct+'%',e.decision]))+'</section>'
 }
 
-let rideTrades=0,lastVote=null;
-function evaluateRide(mark=price,peak=high,signal=evidence){
- // The final sale completes the selected round count, so both inverted completion votes
- // contribute during every active ride, including the final one.
+let rideTrades=0,capturedWindow=null;
+function evaluateCaptureVote(mark,peak,signal){
  const complete=rows.length>=roundLimit;
  const reached=mark>=entry*(1+.0025-1e-12);
  const far=(peak-mark)/entry>=.0025-1e-12;
@@ -482,7 +480,7 @@ function enterRide(reason){
 function confirmedBuy(reason,fill){
  // Compare market movement with the execution price. Keep fees and rent in wallet P&L.
  const mark=price;price=fill.tradePrice;
- const before=fees,signal=evidence,dipLow=low,dipHigh=high;
+ const before=fees,signal=evidence,dipLow=capturedWindow?.low??low,dipHigh=capturedWindow?.high??high;
  dir=1;entry=price;elapsed=peakAt=0;reviewAt=300;
  buy(fill);switches++;startLeg();why='Riding '+coin+' from purchase.';
  evidence=signal;
@@ -499,11 +497,11 @@ let high=0,low=0,capturing=false,riding=false,evidence=null;
 const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
- rideTrades=0;lastVote=null;
+ rideTrades=0;
+ if(dir!==1)capturedWindow=null;
  low=price;high=dir<0&&watching()?chartData().highBar.h:price;capturing=false;riding=dir===1;evidence=null
 }
-function captureSnapshot(){
- const {bars,swaps}=chartData();
+function captureSnapshot({bars,swaps}=chartData()){
  return {bars:bars.slice(-5),at:i=>swaps[i]}
 }
 function checkWait(snapshot){
@@ -513,23 +511,32 @@ function checkWait(snapshot){
  if(bars.length!==5)return;
  return evaluateCapture({bars,at},'Price fell from high')
 }
-function evaluateCapture({bars,at},reason){
- capturing=true;
- low=Math.min(...bars.map(b=>b.l));
- observe('Capture',reason);
- // entry is already set by begin(). Use only information through each close.
- let peak=-Infinity;
+function captureSignal({bars,at}){
+ // Use only information through each candle close.
+ let peak=-Infinity,downturns=0;
  function rideVote(bar){
   peak=Math.max(peak,bar.h);
   const signal=estimate(bar.last,at,1,peak,bar.c);
-  return evaluateRide(bar.c,peak,signal).action==='RIDE'?1:0
+  const vote=evaluateCaptureVote(bar.c,peak,signal);
+  if(vote.answers[2])downturns++;
+  return vote.action==='RIDE'?1:0
  }
  const firstThree=rideVote(bars[0])+rideVote(bars[1])+rideVote(bars[2]);
  const direction=firstThree>=2?'RIDE':'RESET';
  const totalRide=firstThree+rideVote(bars[3])+rideVote(bars[4]);
+ return {direction,totalRide,peak,drop:downturns>=3}
+}
+function evaluateCapture(snapshot,reason){
+ const {bars}=snapshot;
+ capturing=true;
+ low=Math.min(...bars.map(b=>b.l));
+ observe('Capture',reason);
+ const {direction,totalRide,peak}=captureSignal(snapshot);
  decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
  capturing=false;
  if(totalRide<3){observe('Hold',decision+' · WAIT');return false}
+ // Copy the winning window. The chart continues updating its newest candle.
+ capturedWindow={bars:bars.map(bar=>({...bar})),low,high:peak};
  enterRide(decision);
  return true
 }
@@ -564,13 +571,13 @@ function watch(data=chartData()){
  // Use the chart's rolling swaps for velocity and flow, excluding older candles.
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
  if(auto&&dir<0&&checkWait())return;
- if(auto&&block.n>0){
-  if(riding){
-   lastVote=evaluateRide();
-   if(lastVote.action==='RESET'){
-    finishSale('RESET '+lastVote.score+'%',lastVote);return
-   }
-   observe('Vote','RIDE '+lastVote.score+'%',voteFields(lastVote))
+ if(auto&&riding&&block.n>0){
+  if(capturedWindow&&data.bars.at(-1).l<capturedWindow.low){
+   finishSale('Dip below CAPTURE low');return
+  }
+  const snapshot=captureSnapshot(data);
+  if(snapshot.bars.length===5&&captureSignal(snapshot).drop){
+   finishSale('Five-candle drop');return
   }
  }
  if(!full&&!review)return;
@@ -588,7 +595,7 @@ function confirmedSale(reason,vote,fill){
  const sale=sell(fill),net=realized+sale;
  const extraUSD=held*Math.max(0,price-entry*1.0025)*(1-feeRate());
  observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:fees-beforeFee,above_target_usd:extraUSD});
- rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;
+ rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;capturedWindow=null;price=mark;
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
@@ -748,7 +755,7 @@ function render(){
  const chartPhase=watching()&&!pick&&(!position||dir<0)?(chartBars().length?'CAPTURE':'WAIT'):'';
  put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':chartPhase||(active&&!position?'WAIT':watching()&&position&&ok?phase():d?(d===1?'↑ BUY':'↓ SELL'):'—'),'big '+col(d));
  put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):chartPhase?(chartPhase==='WAIT'?feedStatus():''):
-  active&&!position?feedStatus():position&&watching()?'RIDE · Peak $'+fmt(high)+' · Watching all five signals':
+  active&&!position?feedStatus():position&&watching()?'RIDE · Peak $'+fmt(high):
   position?why:pick?'Manual opening choice':ok?'Choose BUY manually':feedStatus());
  const beforeRide=!over&&!units&&!riding;
  const countBeforeBuy=position?5:Math.min(5,chartBars().length);
@@ -774,9 +781,7 @@ function render(){
  put('interval',block?b.n+' / '+b.size:'—');
  put('counts',b.up+' ↑   '+b.down+' ↓   '+b.flat+' flat');
  put('against',block&&!over?'Interval toward goal '+pct(dir*(price-b.start)/entry*100):'Waiting for an interval');
- put('decision',position&&watching()&&riding&&lastVote?
-  lastVote.action+' '+lastVote.score+'% · '+rows.length+'/'+roundLimit+' closed · '+lastVote.points.map(x=>x+'%').join(' + '):
-  position&&watching()&&evidence?
+ put('decision',position&&watching()&&evidence?
   'Last '+evidence.n+' swaps · Buy $'+evidence.buy.toFixed(2)+' · Sell $'+evidence.sell.toFixed(2)+' · '+pct(evidence.speed)+'/s':
   decision||'Each trade counts, including unchanged prices.');
  $('intervalbar').style.width=(b.size?100*b.n/b.size:0)+'%';
