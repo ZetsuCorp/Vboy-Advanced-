@@ -535,9 +535,98 @@ $('play').onclick=()=>{
  render()
 };
 $('reset').onclick=()=>{if((units&&!simulated)||broker.busy)return;if((!position&&!active)||confirm('Reset this window and clear its results?'))reset()};
+// Chart-only aggregation. A second without a swap has no candle.
+function secondCandles(swaps){
+ const bars=[];
+ for(const swap of swaps){
+  const t=Math.floor(swap.time/1000),p=swap.p;
+  let b=bars.at(-1);
+  if(!b||b.t!==t){
+   b={t,o:p,h:p,l:p,c:p,volume:0,previous:b?.c??p};
+   bars.push(b)
+  }
+  b.h=Math.max(b.h,p);b.l=Math.min(b.l,p);b.c=p;
+  b.volume+=Math.abs(swap.flow||0)
+ }
+ return bars
+}
+function drawCandles(g,w,h){
+ const bg='#090912',grid='#1b1b29',ink='#bfc0cf',muted='#989aaa',up='#23c77b',down='#ff6040';
+ g.fillStyle=bg;g.fillRect(0,0,w,h);
+ if(w<160||h<120)return;
+ const compact=w<480;
+ g.font=(compact?'10':'11')+'px system-ui, sans-serif';g.textBaseline='middle';
+ function label(value,x,y,color=ink,align='left'){
+  g.fillStyle=color;g.textAlign=align;g.fillText(value,x,y)
+ }
+ function rule(x,y,x2,y2,color=grid,dash=[]){
+  g.strokeStyle=color;g.lineWidth=1;g.setLineDash(dash);g.beginPath();
+  g.moveTo(Math.floor(x)+.5,Math.floor(y)+.5);g.lineTo(Math.floor(x2)+.5,Math.floor(y2)+.5);g.stroke();g.setLineDash([])
+ }
+ const bars=secondCandles(tape),last=bars.at(-1);
+ label('1s',10,15,'#f2f2fc');
+ if(!last){
+  label('Waiting for swaps…',w/2,h/2,muted,'center');return
+ }
+ const color=b=>b.c<(b.c===b.o?b.previous:b.o)?down:up;
+ const value=p=>p<1e-7||p>=1e7?p.toExponential(4):String(Number(p.toPrecision(6)));
+ const axis=Math.ceil(Math.max(66,g.measureText('$'+value(last.c)).width+18));
+ const left=8,right=w-axis,bottom=h-25,top=compact?58:43,base=bottom-Math.round(h*.19);
+ const count=Math.max(12,Math.floor((right-left)/(compact?7:9)));
+ const end=last.t+Math.max(2,Math.floor(count*.09)),start=end-count+1;
+ const visible=bars.filter(b=>b.t>=start),pitch=(right-left)/count;
+ const X=t=>Math.round(left+(t-start+.5)*pitch);
+ const aim=dir<0?high:entry*1.0025;
+ const levels=position?[entry,aim].filter(p=>p>0):[];
+ const lowPrice=Math.min(...visible.map(b=>b.l),...levels),highPrice=Math.max(...visible.map(b=>b.h),...levels);
+ const pad=Math.max(highPrice*.00005,(highPrice-lowPrice)*.1);
+ const lo=Math.max(0,lowPrice-pad),hi=highPrice+pad;
+ const Y=p=>Math.round(base-(p-lo)/(hi-lo)*(base-top));
+ const lastY=Y(last.c),tint=color(last);
+ const volume=last.volume.toLocaleString('en-US',{maximumFractionDigits:2});
+ const fields=[['O',last.o],['H',last.h],['L',last.l],['C',last.c]];
+ const lineWidth=fields.reduce((n,[name,p])=>n+g.measureText(name+' '+value(p)).width+10,0);
+ let cursor=36;
+ const split=lineWidth>w-36;
+ fields.forEach(([name,p],i)=>{
+  if(split&&i===2)cursor=36;
+  const y=split&&i>=2?30:15;
+  label(name,cursor,y);cursor+=g.measureText(name+' ').width;
+  label(value(p),cursor,y,tint);cursor+=g.measureText(value(p)).width+10
+ });
+ label('Volume',10,split?46:31);label('$'+volume,10+g.measureText('Volume  ').width,split?46:31,tint);
+ const times=new Intl.DateTimeFormat('en-US',{timeZone:zone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+ const seconds=pitch*5>=57?5:10;
+ for(let t=Math.ceil(start/seconds)*seconds;t<=end;t+=seconds){
+  const x=X(t);rule(x,top,x,bottom);
+  if(x>=29&&x<=right-24)label(times.format(t*1000),x,bottom+13,muted,'center')
+ }
+ const rawStep=(hi-lo)/(compact?4:5),power=10**Math.floor(Math.log10(rawStep));
+ const step=[1,2,2.5,5,10].find(n=>n*power>=rawStep)*power;
+ for(let tick=Math.ceil(lo/step);tick*step<=hi;tick++){
+  const p=tick*step,y=Y(p);rule(left,y,right,y);
+  if(Math.abs(y-lastY)>15)label('$'+value(p),w-6,y,ink,'right')
+ }
+ rule(right,top,right,bottom);rule(left,bottom,w,bottom);
+ if(position){if(entry>0)rule(left,Y(entry),right,Y(entry),'#e9be68',[5,4]);if(aim>0)rule(left,Y(aim),right,Y(aim),'#67d8c1',[5,4])}
+ const maxVolume=Math.max(...visible.map(b=>b.volume)),width=Math.max(3,2*Math.floor(pitch*.36)+1);
+ for(const b of visible){
+  const x=X(b.t),a=Y(b.o),z=Y(b.c),fill=color(b),edge=x-Math.floor(width/2);
+  if(b.volume>0){
+   const size=Math.max(1,Math.round((bottom-base-9)*b.volume/maxVolume));
+   g.fillStyle=fill+'66';g.fillRect(edge,bottom-size,width,size)
+  }
+  g.fillStyle=fill;g.fillRect(x,Y(b.h),1,Y(b.l)-Y(b.h)+1);
+  g.fillRect(edge,Math.min(a,z),width,Math.max(2,Math.abs(a-z)))
+ }
+ rule(left,lastY,right,lastY,tint,[1,3]);
+ g.fillStyle=tint;g.fillRect(right,lastY-9,axis,18);
+ label('$'+value(last.c),w-6,lastY,'#070912','right')
+}
 function graph(id,a,mini){
  const c=$(id),g=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,k=devicePixelRatio||1;
  c.width=w*k;c.height=h*k;g.scale(k,k);g.font='11px system-ui';
+ if(!mini)return drawCandles(g,w,h);
  if(a.length<2){g.fillStyle='#af9cc8';g.fillText('Waiting for pool history…',8,h/2);return}
  let aim=dir<0?high:entry*1.0025,v=[...a];if(!mini&&position)v.push(entry,aim);
  let lo=Math.min(...v),hi=Math.max(...v),pad=Math.max(hi*.00001,(hi-lo)*.1);lo-=pad;hi+=pad;

@@ -33,6 +33,7 @@
 #wallet #records{padding:10px 14px}#wallet #records summary{margin:0}
 @media(max-width:850px){#walletGrid{grid-template-columns:1fr;gap:8px}#walletGrid section{padding:12px}#walletGrid .walletBalance{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px}#walletGrid .walletBalance h2{flex-basis:100%;margin:0}#walletGrid dl div{padding:0 7px}}
 @media(max-width:520px){#walletGrid dl{display:block}#walletGrid dl div{display:flex;align-items:baseline;justify-content:space-between;border:0;padding:5px 0}#walletGrid dd{text-align:right;margin:0}#walletGrid h2{margin-bottom:5px}#walletGrid dd small{margin:0}#wallet .walletTop{gap:6px}#walletTop button{padding:7px}}
+#chart{height:clamp(265px,33vw,344px);background:#090912;border-radius:6px}
 </style></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>ZETSU R&amp;D &nbsp; / &nbsp; THE WINDOW GAME &nbsp; · &nbsp; <a id="practice" target="_blank" rel="noopener" href="window-game/">Round simulator ↗</a></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
@@ -65,8 +66,8 @@
 <section class="grid"><div class="card">
 <div class="row"><div><div class="cap" id="market">Solana</div><div id="price" class="big">—</div></div><div style="text-align:right"><div class="cap">Last move</div><div class="big" id="change">—</div></div></div>
 <small id="stamp">Waiting for a timestamped trade</small>
-<canvas id="chart" aria-label="Coin price chart"></canvas>
-<div class="row"><small><span class="v">● Price</span> &nbsp; <span class="y">┄ Entry</span> &nbsp; <span class="g">┄ Target</span></small><small id="target">—</small></div>
+<canvas id="chart" aria-label="One-second price candles and USD volume, Detroit time"></canvas>
+<div class="row"><small><span style="color:#23c77b">▮</span><span style="color:#ff6040">▮</span> 1s &nbsp; <span class="y">┄ Entry</span> &nbsp; <span class="g">┄ Target</span></small><small id="target">—</small></div>
 <hr><div class="row"><b>Day snapshot</b><span id="dayMove">—</span></div>
 <canvas id="day" aria-label="Coin price since Detroit midnight"></canvas>
 <div class="row"><small id="open">Detroit midnight · loading</small><small id="range">Solana · 5 min candles</small></div>
@@ -104,4 +105,4 @@
 <script src="assets/vhouse-auth.js"></script>
 <script src="assets/vhouse-market-data.js?v=sol1"></script>
 <script src="assets/vboy.js?v=buttons2"></script>
-<script src="assets/window.js?v=buttons2"></script></body></html>
+<script src="assets/window.js?v=candles1"></script></body></html>
