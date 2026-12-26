@@ -156,6 +156,20 @@ function feedStatus(){
  if(!opening||dateKey!==dayKey(feedNow()))return historyNote||'Loading today’s opening price…';
  return 'Watching the market'
 }
+async function displayMarketCap(value){
+ let cap=Number(value);
+ const valid=()=>Number.isFinite(cap)&&cap>0;
+ if(!valid()){
+  put('poolInfo','Market Cap —');
+  try{
+   const response=await fetch('https://api.dexscreener.com/token-pairs/v1/solana/'+mint,{signal:AbortSignal.timeout(10000)});
+   if(!response.ok)return;
+   const pairs=await response.json();
+   cap=Number(pairs.find(p=>p.chainId==='solana'&&p.baseToken?.address===mint&&Number(p.marketCap)>0)?.marketCap);
+  }catch{return}
+ }
+ if(valid())put('poolInfo','Market Cap $'+Math.round(cap).toLocaleString('en-US'))
+}
 async function resolveMint(){
  try{
   const r=await request('tokens/'+mint+'/pools?include=base_token,quote_token');
@@ -168,9 +182,8 @@ async function resolveMint(){
   document.title=(simulated?'Round simulator · ':'VBoy Advanced · ')+coin;
   put('market',coin+' / USD');put('pairName',a.name);put('footPair',coin+' · Solana');
   put('selection',[t.name||coin,a.name,venue,'Solana'].join(' · '));
-  const liquidity=Number(a.reserve_in_usd),usd=Number(a[leg+'_token_price_usd']);
-  poolLiquidity=liquidity;
-  put('poolInfo',[usd>0?'Pool quote $'+fmt(usd):'',liquidity>0?'Liquidity $'+Math.round(liquidity).toLocaleString('en-US'):''].filter(Boolean).join(' · '));
+  poolLiquidity=Number(a.reserve_in_usd);
+  displayMarketCap(t.market_cap_usd??(leg==='base'?a.market_cap_usd:null));
   $('tradesLink').href='https://www.geckoterminal.com/solana/pools/'+pool;
   if(/^https:\/\//i.test(t.image_url)){const img=$('logo');img.onload=()=>img.hidden=false;img.src=t.image_url}
   feedNote='';poll();historyData();render()
