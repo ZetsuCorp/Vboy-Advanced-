@@ -535,14 +535,16 @@ $('play').onclick=()=>{
  render()
 };
 $('reset').onclick=()=>{if((units&&!simulated)||broker.busy)return;if((!position&&!active)||confirm('Reset this window and clear its results?'))reset()};
-// Chart-only aggregation. A second without a swap has no candle.
+// Display only seconds with trades. Carry the previous close into each body
+// so a single swap shows the price change without adding trades or volume.
 function secondCandles(swaps){
  const bars=[];
  for(const swap of swaps){
   const t=Math.floor(swap.time/1000),p=swap.p;
   let b=bars.at(-1);
   if(!b||b.t!==t){
-   b={t,o:p,h:p,l:p,c:p,volume:0,previous:b?.c??p};
+   const open=b?.c??p;
+   b={t,o:open,h:open,l:open,c:p,volume:0};
    bars.push(b)
   }
   b.h=Math.max(b.h,p);b.l=Math.min(b.l,p);b.c=p;
@@ -568,14 +570,15 @@ function drawCandles(g,w,h){
  if(!last){
   label('Waiting for swaps…',w/2,h/2,muted,'center');return
  }
- const color=b=>b.c<(b.c===b.o?b.previous:b.o)?down:up;
+ const color=b=>b.c<b.o?down:up;
  const value=p=>p<1e-7||p>=1e7?p.toExponential(4):String(Number(p.toPrecision(6)));
  const axis=Math.ceil(Math.max(66,g.measureText('$'+value(last.c)).width+18));
  const left=8,right=w-axis,bottom=h-25,top=compact?58:43,base=bottom-Math.round(h*.19);
- const count=Math.max(12,Math.floor((right-left)/(compact?7:9)));
- const end=last.t+Math.max(2,Math.floor(count*.09)),start=end-count+1;
- const visible=bars.filter(b=>b.t>=start),pitch=(right-left)/count;
- const X=t=>Math.round(left+(t-start+.5)*pitch);
+ // Like a trading chart, space active seconds equally and label their actual times.
+ const plot=right-left,capacity=Math.max(5,Math.floor(plot/(compact?7:9)));
+ const visible=bars.slice(-Math.floor(capacity*.91));
+ const pitch=plot*.91/Math.max(visible.length,4);
+ const X=i=>Math.round(left+plot*.91-(visible.length-i-.5)*pitch);
  const aim=dir<0?high:entry*1.0025;
  const levels=position?[entry,aim].filter(p=>p>0):[];
  const lowPrice=Math.min(...visible.map(b=>b.l),...levels),highPrice=Math.max(...visible.map(b=>b.h),...levels);
@@ -596,10 +599,10 @@ function drawCandles(g,w,h){
  });
  label('Volume',10,split?46:31);label('$'+volume,10+g.measureText('Volume  ').width,split?46:31,tint);
  const times=new Intl.DateTimeFormat('en-US',{timeZone:zone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
- const seconds=pitch*5>=57?5:10;
- for(let t=Math.ceil(start/seconds)*seconds;t<=end;t+=seconds){
-  const x=X(t);rule(x,top,x,bottom);
-  if(x>=29&&x<=right-24)label(times.format(t*1000),x,bottom+13,muted,'center')
+ const stride=Math.max(1,Math.ceil((g.measureText('00:00:00').width+18)/pitch));
+ for(let i=visible.length-1;i>=0;i-=stride){
+  const x=X(i);rule(x,top,x,bottom);
+  if(x>=29)label(times.format(visible[i].t*1000),Math.min(x,right-25),bottom+13,muted,'center')
  }
  const rawStep=(hi-lo)/(compact?4:5),power=10**Math.floor(Math.log10(rawStep));
  const step=[1,2,2.5,5,10].find(n=>n*power>=rawStep)*power;
@@ -609,11 +612,11 @@ function drawCandles(g,w,h){
  }
  rule(right,top,right,bottom);rule(left,bottom,w,bottom);
  if(position){if(entry>0)rule(left,Y(entry),right,Y(entry),'#e9be68',[5,4]);if(aim>0)rule(left,Y(aim),right,Y(aim),'#67d8c1',[5,4])}
- const maxVolume=Math.max(...visible.map(b=>b.volume)),width=Math.max(3,2*Math.floor(pitch*.36)+1);
- for(const b of visible){
-  const x=X(b.t),a=Y(b.o),z=Y(b.c),fill=color(b),edge=x-Math.floor(width/2);
+ const maxVolume=Math.max(...visible.map(b=>b.volume)),width=Math.min(compact?21:31,Math.max(3,2*Math.floor(pitch*.36)+1));
+ for(const [i,b] of visible.entries()){
+  const x=X(i),a=Y(b.o),z=Y(b.c),fill=color(b),edge=x-Math.floor(width/2);
   if(b.volume>0){
-   const size=Math.max(1,Math.round((bottom-base-9)*b.volume/maxVolume));
+   const size=Math.max(2,Math.round((bottom-base-9)*b.volume/maxVolume));
    g.fillStyle=fill+'66';g.fillRect(edge,bottom-size,width,size)
   }
   g.fillStyle=fill;g.fillRect(x,Y(b.h),1,Y(b.l)-Y(b.h)+1);
