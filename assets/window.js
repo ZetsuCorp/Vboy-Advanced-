@@ -7,7 +7,7 @@ let coin='Token',pool='',leg='',venue='',feedNote='Paste a Solana mint address a
 let quote=null,opening=0,dateKey='',series=[],daily=[],moves=[],price=0,delta=0,fetching=false,historyBusy=false,historyStamp=0;
 // Pace cached swap batches by their original timestamps. The round timer still uses wall time.
 const feedDelay=0,feedNow=()=>Date.now()-feedDelay;
-let queue=[],tail=null,collectionStart=null,seq=0,nextPoll=0,lastSuccess=0;
+let queue=[],tail=null,seq=0,nextPoll=0,lastSuccess=0;
 function validMint(s){
  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s))return false;
  let n=0n;
@@ -53,6 +53,13 @@ function ingest(data){
  // A successful poll can repeat the last trade. Only distinct swaps enter the tape.
  lastSuccess=Date.now();feedNote='';
  if(!tail||newest.time>=tail.time)tail=newest;
+ // Preserve the last five chart seconds even on a thin market. Older swaps
+ // never enter the rolling activity counts or trigger historical orders.
+ if(batch[0].time<=cutoff)rememberOlder(batch.filter(q=>q.time<=cutoff));
+ if(!quote&&newest.time<=cutoff){
+  // Seed the chart only. The existing freshness check still guards execution.
+  quote={...newest,id:++seq};price=quote.p
+ }
  const inRange=batch.filter(q=>q.time>cutoff);
  if(inRange.length){
   linkBatch(inRange,cutoff);
@@ -88,7 +95,7 @@ function drain(){
   else {quote=q;price=q.p;series=[price];tape.push(q)}
  }
  prune(now);
- synced=collectionStart!==null&&now>=collectionStart+300000;
+ if(active&&!position&&!over)startObservedRound();
 }
 // Share one read per pool per poll interval. Each tab still ingests its own copy.
 let swapRead;
@@ -141,10 +148,8 @@ async function historyData(){
   dateKey=key;historyStamp=Date.now();historyNote=''
  }catch(e){historyNote=e.message+' · Retrying day snapshot.'}finally{historyBusy=false}
 }
-function collecting(){return collectionStart!==null&&!synced}
-function remainingCollection(){return clock(Math.ceil(Math.max(0,collectionStart+300000-feedNow())/1000))}
 function feedStatus(){
- if(collecting())return 'Collecting market data · '+remainingCollection()+' remaining'+(feedNote?' · '+feedNote:'');
+ if(pool&&watching()&&!position&&chartBars().length<5)return 'Capture · '+chartBars().length+'/5 chart candles'+(feedNote?' · '+feedNote:'');
  if(!pool||feedNote)return feedNote;
  if(!live())return 'Checking market feed…';
  if(!quote||!tape.length)return 'Watching the market · Waiting for the next trade';
@@ -160,7 +165,6 @@ async function resolveMint(){
   const t=r.included?.find(x=>x.id===id)?.attributes||{},a=x.attributes;
   broker.setMintDecimals(t.decimals);
   coin=t.symbol||mint.slice(0,6);venue=x.relationships.dex.data.id;leg=sideOf(x);pool=a.address;
-  collectionStart=feedNow();synced=false;
   document.title=(simulated?'Round simulator · ':'VBoy Advanced · ')+coin;
   put('market',coin+' / USD');put('pairName',a.name);put('footPair',coin+' · Solana');
   put('selection',[t.name||coin,a.name,venue,'Solana'].join(' · '));
@@ -360,17 +364,29 @@ function reset(){
  why='';note='Waiting for a live quote and today’s opening price.';render()
 }
 let recovering=false;
-let tape=[],synced=false,carry=0,block=null,decision='',gameId=0;
+let tape=[],older=[],carry=0,block=null,decision='',gameId=0;
+function rememberOlder(swaps){
+ const seen=new Map(older.map(q=>[q.key,q]));
+ for(const q of swaps)seen.set(q.key,q);
+ const all=[...seen.values()].sort((a,b)=>a.time-b.time);
+ const from=secondCandles(all).slice(-6)[0]?.t;
+ older=all.filter(q=>q.time>=from*1000)
+}
+function chartBars(){
+ if(!older.length)return secondCandles(tape);
+ const first=tape[0]?.time??Infinity;
+ return secondCandles([...older.filter(q=>q.time<first),...tape])
+}
 function prune(now){
  let i=0;while(i<tape.length&&tape[i].time<=now-300000)i++;
- if(i)tape.splice(0,i)
+ if(i)rememberOlder(tape.splice(0,i))
 }
 // Feed health uses the last successful response, independent of trade frequency.
 const live=()=>lastSuccess>0&&Date.now()-lastSuccess<30000;
 const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
 const freshTrade=()=>live()&&quote&&quote.time<=feedNow()&&feedNow()-quote.time<30000;
 const dayOpenReady=()=>opening>0&&dateKey===dayKey(feedNow());
-const ready=()=>synced&&quote&&(watching()||live()&&tape.length>0&&dayOpenReady());
+const ready=()=>!!quote&&(watching()?position||chartBars().length>=5:live()&&tape.length>0&&dayOpenReady());
 function setBlock(){
  prune(feedNow());
  blockVolume=tape.length;
@@ -419,13 +435,9 @@ function begin(){
  roundSwaps=0;if(!startedAt)startedAt=new Date(Date.now()).toISOString();
  const beforeFee=fees;
  waiting=peakAt=0;reviewAt=300;elapsed=0;switches=realized=0;position=true;entry=price;dir=first=call();startLeg();decision='';
- if(watching()&&!pick&&!rows.length&&dayOpenReady()&&price<opening){
-  high=Math.max(price,...tape.slice(-Math.max(1,Math.round(tape.length/20))).map(q=>q.p));
-  // Start in WAIT. The next observed swap can open CAPTURE.
- }
  why=dir===1?'Riding '+coin+' from purchase.':'Holding SOL. Waiting to buy '+coin+'.';
  setBlock();
- observe(dir===1?'BUY':'SOL',pick?'Manual open':'Wait for dip',{fill_usd:dir===1?price:'',fee_paid:fees-beforeFee});
+ observe(dir===1?'BUY':'SOL',pick?'Manual open':watching()&&!rows.length?'Start from chart':'Wait for dip',{fill_usd:dir===1?price:'',fee_paid:fees-beforeFee});
  const openBuy=pick===1;pick=0;note='Round '+(rows.length+1)+' opened '+(dir===1?'BUY at $':'in USD at $')+fmt(entry);if(openBuy)enterRide('Manual')
 }
 function enterRide(reason){
@@ -565,12 +577,23 @@ function confirmedSale(reason,vote,fill){
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
-// Play can arm WAIT before a trade exists. Never invent a price or replay the initial batch.
+// Evaluate one current decision from the chart, never replay old swaps as orders.
 function startObservedRound(){
  if(!active||position||!ready()||over)return;
  price=quote.p;gameId=quote.id;
  if(watching())pick=0;
- begin()
+ begin();
+ if(watching()){
+  const bars=chartBars().slice(-5);
+  high=Math.max(...bars.map(b=>b.h));
+  low=Math.min(...bars.map(b=>b.l));
+  capturing=true;
+  const anchor=bars[0].o;
+  capture={anchor,threshold:Math.abs(bars[4].c/anchor-1),second:bars[4].t,count:5,awaitingClose:false};
+  note='Capture started from the last five chart candles.';
+  observe('Capture',note);
+  checkCapture()
+ }
 }
 $('play').onclick=()=>{
  if(broker.busy)return;
@@ -615,7 +638,7 @@ function drawCandles(g,w,h){
   g.strokeStyle=color;g.lineWidth=1;g.setLineDash(dash);g.beginPath();
   g.moveTo(Math.floor(x)+.5,Math.floor(y)+.5);g.lineTo(Math.floor(x2)+.5,Math.floor(y2)+.5);g.stroke();g.setLineDash([])
  }
- const bars=secondCandles(tape),last=bars.at(-1);
+ const bars=chartBars(),last=bars.at(-1);
  label('1s',10,15,'#f2f2fc');
  if(!last){
   label('Waiting for swaps…',w/2,h/2,muted,'center');return
@@ -716,9 +739,11 @@ function render(){
  put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):active&&!position?feedStatus():position&&watching()?
   (dir<0?(capturing?'CAPTURE · '+Math.min(5,capture.count)+'/5 · Low $'+fmt(low)+(capture.threshold===null?'':' · ±'+(capture.threshold*100).toFixed(3)+'%'):'WAIT · Tracking high $'+fmt(high)):
   'RIDE · Peak $'+fmt(high)+' · Watching all five signals'):
-  position?why:pick?'Manual opening choice':ok?(watching()?'Wait for a dip after Play':'Choose BUY manually'):feedStatus());
- put('clockLabel',collecting()?'Market collection':synced&&!position&&!over?'Collection complete':position&&dir<0?'Window clock · starts at BUY':'Window clock');
- put('clock',collecting()?remainingCollection():synced&&!position&&!over?'00:00':(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
+  position?why:pick?'Manual opening choice':ok?(watching()?'Play starts Capture from the last five candles':'Choose BUY manually'):feedStatus());
+ const beforeRide=!over&&!units&&!riding;
+ const countBeforeBuy=capturing?Math.min(5,capture.count):Math.min(5,chartBars().length);
+ put('clockLabel',beforeRide&&watching()?'Capture · chart candles':beforeRide?'Window clock · starts at BUY':'Window clock');
+ put('clock',beforeRide?(watching()?countBeforeBuy+' / 5':'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
  $('bar').style.cssText='width:'+Math.min(100,Math.abs(p)*(dir<0?100:40000))+'%;background:'+(p<0?'#ff8099':'#63efba');
  put('percent',position&&dir>0?Math.round(Math.abs(p)*40000)+'% '+(p<0?'away':'complete'):'');
@@ -733,9 +758,9 @@ function render(){
  put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · '+(simulated?'Fake SOL':'Wallet')+' · '+broker.mode()+'.');
  $('moves').innerHTML=Array.from({length:12},(_,i)=>{let m=moves[i];return '<span class="tile '+(m?col(m):'')+'">'+(m?m>0?'↑':'↓':m===0?'–':'·')+'</span>'}).join('');
  const b=block||{up:0,down:0,flat:0,n:0,size:0};
- put('rolling',tail||synced?tape.length.toLocaleString():'—');
+ put('rolling',tail||quote?tape.length.toLocaleString():'—');
  put('historyWarning',partialHistory()?'Feed gap · Only received swaps count toward the interval.':'');
- put('ratio',synced?(tape.length/20).toFixed(2):'—');
+ put('ratio',quote?(tape.length/20).toFixed(2):'—');
  put('interval',block?b.n+' / '+b.size:'—');
  put('counts',b.up+' ↑   '+b.down+' ↓   '+b.flat+' flat');
  put('against',block&&!over?'Interval toward goal '+pct(dir*(price-b.start)/entry*100):'Waiting for an interval');
