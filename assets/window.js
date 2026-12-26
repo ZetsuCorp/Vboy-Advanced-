@@ -506,10 +506,9 @@ function captureSnapshot({bars,swaps}=chartData()){
 }
 function checkWait(snapshot){
  if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return;
- if(price>=high)return;
  const {bars,at}=snapshot||captureSnapshot();
  if(bars.length!==5)return;
- return evaluateCapture({bars,at},'Price fell from high')
+ return evaluateCapture({bars,at},'Last five chart candles')
 }
 function captureSignal({bars,at}){
  // Use only information through each candle close.
