@@ -1,10 +1,11 @@
 'use strict';
-(()=>{
+const vboyWallet=(()=>{
  const root=document.getElementById('wallet');
  const $=id=>root.querySelector('#'+id);
  const put=(id,value)=>{$(id).textContent=value};
  const owner='9NNkw2LLC9Xx9vxzTxfUj3hYvopMLNnfeL3A5uXjbJtT';
  const wallet='vboy-advanced-wallet';
+ let asset=null,balances=null,rate=0,onLock=()=>{},onRefresh=null;
  let token='',until=0,timer,version=0;
  const unlocked=()=>!!token&&until>Date.now();
  const message=(s)=>put('walletStatus',s);
@@ -20,6 +21,8 @@
    options.headers={'x-vboy-unlock':token}
   }
   const {data,error}=await auth.getClient().functions.invoke(name,options);
+  // Keep a submitted order's signature available for verification after re-unlock.
+  if(current!==version&&data?.signature&&(body.action==='buy-token'||body.action==='sell-token'))return {signature:data.signature};
   check(current===version, "Wallet locked.");
   if(error){let detail;try{detail=await error.context?.json()}catch{}
    throw Error(detail?.error||error.message)}
@@ -31,27 +34,42 @@
   for(const id of ['refresh','lock','records','walletGrid'])$(id).hidden=!open
  }
  function lock(){
+  balances=null;rate=0;
   version++;clearTimeout(timer);token='';until=0;
   $('pin').value='';$('records').open=false;
   $('unlockBtn').disabled=$('refresh').disabled=false;
   for(const id of ['funds','walletLog','walletSOL','walletUSD'])put(id,'');
-  show(false);message('Wallet locked.')
+  show(false);message('Wallet locked.');onLock()
+ }
+ function displayBalance(){
+  if(!balances)return;
+  put('funds',owner.slice(0,5)+'…'+owner.slice(-5));
+  put('walletSOL',balances.SOL+' SOL');
+  put('walletUSD',rate>0?'≈ '+dollars(Number(balances.SOL)*rate):'USD unavailable')
+ }
+ async function balance(){
+  const data=await call(wallet,{action:'evaluate',mint:asset});
+  const keys=asset?['SOL',asset]:['SOL'];
+  check(unlocked()&&data.address===owner&&keys.every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
+  balances=data.balances;
+  displayBalance();
+  return balances
  }
  async function refresh(){
   const current=version;
-  $('refresh').disabled=true;
   try{
-   const data=await call(wallet,{action:'evaluate',mint:null});
-   if(current!==version)return;
-   const sol=data.balances?.SOL;
-   check(unlocked()&&data.address===owner&&typeof sol==='string'&&/^\d+(\.\d+)?$/.test(sol),'Wallet verification failed.');
-   put('funds',owner.slice(0,5)+'…'+owner.slice(-5));
-   put('walletSOL',sol+' SOL');put('walletUSD','USD unavailable');
-   show(true);message('');
-   const rate=await window.VHouseMarketData.solPrice().catch(()=>null);
-   if(current===version&&unlocked()&&rate>0)put('walletUSD','≈ '+dollars(Number(sol)*rate))
+   message('');
+   if(onRefresh)return await onRefresh();
+   await reload()
   }catch(e){if(current===version)message(e.message)}
-  finally{if(current===version)$('refresh').disabled=false}
+ }
+ async function reload(){
+  const current=version;
+  await balance();
+  const value=await window.VHouseMarketData.solPrice();
+  check(current===version&&unlocked(),'Wallet locked.');
+  check(Number.isFinite(value)&&value>0,'SOL price unavailable.');
+  rate=value;displayBalance()
  }
  async function history(){
   const current=version;
@@ -67,6 +85,7 @@
    log.append(a)
   }
   if(!data.history.length)log.textContent='No transactions found.';
+  return data.history;
  }
 
  $('unlock').onsubmit=async e=>{
@@ -94,5 +113,20 @@
   if($('records').open)history().catch(e=>{if(current===version)put('walletLog',e.message)})
  };
  window.addEventListener('pagehide',lock);
- show(false)
+ show(false);
+ return {
+  owner,unlocked,message,balance,history,reload,
+  get historyOpen(){return $('records').open},
+  get balances(){return balances},get rate(){return rate},get session(){return version},
+  bind(mint,locked,refreshOrders){asset=mint;onLock=locked;onRefresh=refreshOrders},
+  controls(busy,checking,pending){
+   $('lock').disabled=busy;
+   $('refresh').disabled=busy||checking;
+   $('refresh').textContent=pending?'Verify order':'Refresh'
+  },
+  quote:body=>call('vboy-advanced-quote',body),
+  buy:body=>call(wallet,body),
+  sell:body=>call('vboy-advanced-sale',body),
+  verify:signature=>call(wallet,{action:'verify-token',signature})
+ }
 })();

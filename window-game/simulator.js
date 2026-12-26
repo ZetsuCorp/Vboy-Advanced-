@@ -2,30 +2,8 @@
 // Local paper trading only. Public market data is the only external input.
 const broker=(()=>{
  const market=window.VHouseMarketData;
- const initial=1000000000n;
  let asset,busy=false,checking=false,rawHeld=0n,decimals=0;
- const newBook=()=>({sol:String(initial),positions:{},history:[]});
- let book=newBook();
- const account={balances:{}};
- function metadata(){return {mode:'Simulated SOL',initial_sol:1}}
- function format(n,d){
-  const digits=n.toString().padStart(d+1,'0');
-  if(!d)return digits;
-  const tail=digits.slice(-d).replace(/0+$/,'');
-  return digits.slice(0,-d)+(tail?'.'+tail:'')
- }
- function balances(){
-  account.balances.SOL=format(BigInt(book.sol),9);
-  const pos=book.positions[mint];
-  account.balances[mint]=pos?format(BigInt(pos.units),pos.decimals):'0'
- }
- function drawHistory(){
-  const log=$('walletLog');log.replaceChildren();
-  for(const line of book.history){
-   const row=document.createElement('div');row.textContent=line;log.append(row)
-  }
-  if(!book.history.length)log.textContent='No simulated trades yet.'
- }
+ const {metadata}=practiceWallet;
  let rate=0,allocation=null,solEntry=false;
  const toSOL=n=>String(Number(n)/1e9)+' SOL';
  function entered(){
@@ -77,7 +55,7 @@ const broker=(()=>{
   put('netSOL',sol(game.received-game.closedCost));
  }
  function clearAllocation(){
-  book=newBook();balances();drawHistory();
+  practiceWallet.reset();
   rawHeld=0n;endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  let run=null,lastOverhead=0n;
  function endRun(){run=null}
@@ -98,11 +76,12 @@ const broker=(()=>{
  function pause(){active=recovering=false;paused=!!position}
  function controls(){
   displayGame();
+  const balances=practiceWallet.balances(mint);
   const blocked=!asset||busy||checking;
   if(blocked)$('play').disabled=true;
   $('buy').disabled=!!blocked||entered()<=0n||(!solEntry&&!parseAmount(amountInput.value));
-  $('sell').disabled=!!blocked||!/[1-9]/.test(account.balances[mint]);
-  if(asset)put('stake',account.balances[mint]+' '+coin);
+  $('sell').disabled=!!blocked||!/[1-9]/.test(balances[mint]);
+  if(asset)put('stake',balances[mint]+' '+coin);
   $('reset').disabled=busy;
   $('coin').disabled=!!(busy||units);
   $('watch').disabled=busy;
@@ -112,7 +91,7 @@ const broker=(()=>{
   const size=entered();
   $('solAmount').disabled=amountInput.disabled||!rate;
   if(!solEntry&&!amountInput.disabled)syncInputs();
-  put('cash',account.balances.SOL+' SOL');
+  put('cash',balances.SOL+' SOL');
   put('nextSol',units?'After sale':over?'Complete':size>0n?toSOL(size):'—');
   put('route',asset?'SOL → '+coin+' → SOL · Simulated':'');
   if(!units&&!active&&!recovering&&(!rate||size<=0n)){
@@ -124,14 +103,12 @@ const broker=(()=>{
   if(busy||checking)return;
   checking=true;
   try{
-   const n=await market.solPrice();
-   check(Number.isFinite(n)&&n>0,'SOL price unavailable.');
-   rate=n;syncInputs();message('Practice only · 1 fake SOL to start · Shortfalls covered automatically.')
+   rate=await practiceWallet.refresh();syncInputs();message('Practice only · 1 fake SOL to start · Shortfalls covered automatically.')
   }catch(e){message(e.message)}
   finally{checking=false;render()}
  }
  function init(){
-  balances();drawHistory();
+  practiceWallet.bind(refresh);
   $('records').hidden=false;
   $('buy').onclick=()=>buttonOrder(true);
   $('sell').onclick=()=>buttonOrder(false);
@@ -151,7 +128,6 @@ const broker=(()=>{
   if(watching()&&!run)run={limit:roundLimit,mint};
   return true
  }
- // Position is the available balance. Trade Value determines the sale size.
  let mintDecimals=null;
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
@@ -175,22 +151,6 @@ const broker=(()=>{
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
   check(Number.isFinite(Number(mark))&&Number(mark)>0,'Token price unavailable.');
   return String(mark).trim()
- }
- function tradeSize(mark,sol,lamports){
-  const [priceNum,priceDen]=decimalRatio(mark);
-  let [valueNum,valueDen]=decimalRatio(solEntry?sol:parseAmount(amountInput.value));
-  if(solEntry){valueNum*=lamports;valueDen*=1000000000n}
-  const quantity=valueNum*priceDen*10n**BigInt(mintDecimals)/(valueDen*priceNum);
-  check(quantity>0n,'Trade Value is below one token unit.');
-  return quantity
- }
- function saleSize(quantity){
-  const available=BigInt(book.positions[mint]?.units||0);
-  check(quantity<=available,'Trade Value exceeds your position.');
-  check(available>=rawHeld,'Simulated position is too small.');
-  // Spend holdings outside the round first.
-  const free=available-rawHeld;
-  return {quantity,roundQuantity:quantity>free?quantity-free:0n}
  }
  // A click dispatches synchronously. Never carry a signal into a later user click.
  let signal=null;
@@ -224,7 +184,7 @@ const broker=(()=>{
     check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
     check(ready(),'Chart unavailable.');
    }
-   const previous=book.positions[mint];
+   const previous=practiceWallet.position(mint);
    check(!previous||previous.decimals===mintDecimals,'Token decimals changed.');
    const held=BigInt(previous?.units||0);
    let count,delta,roundQuantity=0n;
@@ -235,21 +195,13 @@ const broker=(()=>{
     count=estimatedOutput(quoted,Number(lamports)/1e9*sol);
     delta=-lamports
    }else{
-    const size=saleSize(tradeSize(mark,sol,lamports));
-    count=size.quantity;roundQuantity=size.roundQuantity;
+    count=rawHeld||held;
+    check(count>0n&&count<=held,'Simulated position is too small.');
+    roundQuantity=rawHeld;
     const quoted=count*pn*sd*1000000000n/(scale*pd*sn);
     delta=estimatedOutput(quoted,Number(count)/Number(scale)*Number(mark))
    }
-   const next=held+(buying?count:-count);
-   // Fund any practice shortfall without counting practice credit as trading profit.
-   const remaining=BigInt(book.sol)+delta;
-   if(remaining<0n)book.history.unshift('Practice credit +'+toSOL(-remaining));
-   book.sol=String(remaining<0n?0n:remaining);
-   book.positions[mint]={units:String(next),decimals:mintDecimals};
-   const signature='SIM-'+(book.history.length+1);
-   const line=new Date().toLocaleString()+' · '+(buying?'BUY ':'SELL ')+format(count,mintDecimals)+' '+coin+' · '+(buying?'−':'+')+toSOL(buying?-delta:delta);
-   book.history.unshift(line);
-   balances();drawHistory();
+   const {signature,line}=practiceWallet.applyFill(mint,coin,mintDecimals,buying,count,delta);
    settle({signature,buying,roundQuantity,direct:!decision,reason:decision?.reason||'Manual',vote:decision?.vote||null},count,delta,sol);
    message('Simulated '+line)
   }catch(error){
