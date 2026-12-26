@@ -490,16 +490,14 @@ function captureSnapshot(){
 let waitSignaled=false;
 function checkWait(snapshot){
  if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return false;
- if(!snapshot){
-  if(price>=high){waitSignaled=false;return false}
-  if(waitSignaled||!freshTrade())return false;
- }
+ if(price>=high){waitSignaled=false;return false}
+ if(waitSignaled||!freshTrade())return false;
  const {bars,at}=snapshot||captureSnapshot();
  if(bars.length!==5)return false;
- waitSignaled=price<high;
+ waitSignaled=true;
  capturing=true;
  low=Math.min(...bars.map(b=>b.l));
- observe('Capture',snapshot?'Last five chart candles':'Price fell from high');
+ observe('Capture','Price fell from high');
  // entry is already set by begin(). Use only information through each close.
  let peak=-Infinity;
  const votes=bars.map(bar=>{
