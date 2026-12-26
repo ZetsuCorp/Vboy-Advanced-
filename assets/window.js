@@ -744,12 +744,11 @@ function render(){
  put('open',opening?'Detroit open $'+fmt(opening):'Waiting for Detroit day open');
  put('dayMove',price&&opening?pct((price/opening-1)*100):'—',col(price-opening));put('target',position?(dir===1?'Goal $'+fmt(entry*1.0025):'High $'+fmt(high)):'—');
  put('round',over?'FINISHED':'ROUND '+String(n+1).padStart(2,'0'));
- put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':active&&!position?'WAIT':watching()&&!pick&&ok?(position?phase():'WAIT'):d?(d===1?'↑ BUY':'↓ SELL'):'—','big '+col(d));
-
- put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):active&&!position?feedStatus():position&&watching()?
-  (dir<0?(capturing?'CAPTURE · 5/5 · Low $'+fmt(low):'WAIT · Tracking high $'+fmt(high)):
-  'RIDE · Peak $'+fmt(high)+' · Watching all five signals'):
-  position?why:pick?'Manual opening choice':ok?(watching()?'Play starts WAIT · Tracking the high':'Choose BUY manually'):feedStatus());
+ const chartPhase=watching()&&!pick&&(!position||dir<0)?(chartBars().length?'CAPTURE':'WAIT'):'';
+ put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':chartPhase||(active&&!position?'WAIT':watching()&&position&&ok?phase():d?(d===1?'↑ BUY':'↓ SELL'):'—'),'big '+col(d));
+ put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):chartPhase?(chartPhase==='WAIT'?feedStatus():''):
+  active&&!position?feedStatus():position&&watching()?'RIDE · Peak $'+fmt(high)+' · Watching all five signals':
+  position?why:pick?'Manual opening choice':ok?'Choose BUY manually':feedStatus());
  const beforeRide=!over&&!units&&!riding;
  const countBeforeBuy=position?5:Math.min(5,chartBars().length);
  put('clockLabel',beforeRide&&watching()?'Capture · chart candles':beforeRide?'Window clock · starts at BUY':'Window clock');
