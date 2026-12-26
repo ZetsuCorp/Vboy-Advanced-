@@ -116,7 +116,6 @@ const broker=(()=>{
  }
  function lock(){
   endRun();
-  if($('review').open)$('review').close('cancel');
   pause();token='';until=0;account=null;put('funds','');$('walletLog').replaceChildren();
   displayRate=0;displayWallet(false);
   message('Wallet locked.'+(pending?' Unlock to verify the last order.':''))
@@ -153,7 +152,7 @@ const broker=(()=>{
   if(ok&&size>raw(account.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
   if(pending||busy&&!watching()){
-   put('side',pending?'VERIFY':$('review').open?'REVIEW':'QUOTE','big y');put('reason',$('walletStatus').textContent);
+   put('side',pending?'VERIFY':'QUOTE','big y');put('reason',$('walletStatus').textContent);
   }
  }
  async function refresh(){
@@ -202,19 +201,6 @@ const broker=(()=>{
   window.addEventListener('beforeunload',e=>{if(units||busy||pending){e.preventDefault();e.returnValue=''}});
   window.addEventListener('pagehide',lock);
  }
- function approve(title,terms,q,label="Approve"){
-  put("approve",label);
-  const dialog=$('review');
-  put('orderTitle',title);put('terms',terms+'\n\nMint '+mint+'\nWallet '+owner+'\nExpires '+new Date(q.expiresAt).toLocaleTimeString());
-  dialog.returnValue='cancel';
-  $('cancelOrder').onclick=()=>dialog.close('cancel');
-  $('approve').onclick=()=>dialog.close('approve');
-  dialog.showModal();
-  return new Promise(resolve=>{
-   const timer=setTimeout(()=>dialog.close('expired'),Math.max(0,q.expiresAt-Date.now()));
-   dialog.onclose=()=>{clearTimeout(timer);resolve(dialog.returnValue)}
-  })
- }
  // Play uses the existing unlocked VBoy session. Only order signals request quotes.
  function startRun(){
   if(busy||checking||pending||!asset||!unlocked()||!account||!canPlay())return false;
@@ -246,7 +232,7 @@ const broker=(()=>{
  async function quoteOrder(buying,direct){
   const [b,sol]=await Promise.all([balance(),direct&&rate>0?rate:market.solPrice()]);
   check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  const symbol=coin,lamports=direct?entered():allocation;
+  const lamports=direct?entered():allocation;
   const quantity=direct&&!buying?await walletQuantity(b[mint]):rawHeld;
   if(direct&&!buying)check(quantity>=rawHeld,'Wallet balance is smaller than the open position. Refresh the wallet.');
   check(buying?lamports>0n&&raw(b.SOL,9)>=lamports:quantity>0n,'Insufficient SOL or token balance.');
@@ -261,9 +247,7 @@ const broker=(()=>{
   if(buying)check(q.inputLamports===String(lamports)&&BigInt(q.expectedTokenRaw)>0n,'Purchase size mismatch.');
   else check(q.tokenDecimals===(direct?mintDecimals:decimals)&&BigInt(q.inputTokenRaw)===quantity&&raw(b[mint],q.tokenDecimals)>=quantity&&BigInt(q.minSolLamports)>0n,'Sale size differs from the requested balance.');
   const usd=String(buying?Number(lamports)/1e9*sol:direct?Number(q.expectedSolLamports)/1e9*sol:units*price);
-  const terms=buying?'Spend '+toSOL(lamports)+' (about $'+Number(usd).toFixed(4)+')\nExpected '+Number(q.expectedTokenRaw)/10**q.tokenDecimals+' '+symbol+'\nMaximum debit '+Number(q.maxWalletDebitLamports)/1e9+' SOL including fees and rent':
-   (direct?'Sell entire wallet balance: '+b[mint]:'Sell '+units)+' '+symbol+'\nExpected '+Number(q.expectedSolLamports)/1e9+' SOL\nMinimum '+Number(q.minSolLamports)/1e9+' SOL before fees';
-  return {q,usd,sol,terms:terms+'\nNetwork fee '+Number(q.networkFeeLamports)/1e9+' SOL'}
+  return {q,usd,sol}
  }
  async function reconcile(){
   const p=pending;
@@ -318,7 +302,7 @@ const broker=(()=>{
   let reading=true;
   busy=true;message('Requesting '+coin+' quote…');render();
   try{
-   const {q,usd,sol,terms}=await quoteOrder(buying,direct);
+   const {q,usd,sol}=await quoteOrder(buying,direct);
    check((direct||ready()&&freshTrade())&&unlocked(),direct?'Unlock the wallet to trade.':'Feed or wallet unavailable. Resume to request a new quote.');
    if(!direct&&watching()){
     check(run&&run.session===token&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
@@ -332,9 +316,6 @@ const broker=(()=>{
      check(maximum<=allocation+run.overhead,'Maximum debit exceeds the run limit. Trading paused.');
     }
     else check(BigInt(q.minSolLamports)>BigInt(q.networkFeeLamports),'Sale minimum does not cover its network fee.');
-   }else{
-    const result=await approve((buying?'Buy ':'Sell ')+coin,reason+'\n'+terms,q);
-    check(result==='approve',direct?'Order cancelled.':'Order cancelled. Resume to continue.');
    }
    check((direct||ready()&&freshTrade())&&unlocked()&&Date.now()<q.expiresAt,direct?'Quote or PIN expired. Request a new quote.':'Quote, feed or PIN expired. Resume for a new quote.');
    reading=false;

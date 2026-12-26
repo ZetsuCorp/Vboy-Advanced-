@@ -13,7 +13,7 @@
 #roundError:empty{display:none}#rounds{overflow-wrap:anywhere}#slots{grid-template-columns:repeat(20,minmax(0,1fr))}
 #slots .tile{font-size:12px;min-width:0;overflow:hidden}
 @media(max-width:715px){#slots{grid-template-columns:repeat(10,minmax(0,1fr))}#extend{padding:7px 5px}#roundLimit{font-size:16px;padding:5px 2px}}
-#wallet {margin-bottom:14px;overflow-wrap:anywhere}#wallet button,#wallet input{padding:8px 12px}#wallet input{width:100px}#wallet .row{justify-content:flex-start;margin:0;gap:10px}#wallet small{display:block;margin-top:8px}#wallet [hidden],dialog:not([open]){display:none!important}#wallet summary{margin-top:10px}#walletLog a{display:block;margin:6px 0}dialog{width:min(440px,94vw);border:1px solid #594172;border-radius:16px;background:#191422;color:inherit;padding:22px}dialog::backdrop{background:#090611ce}#terms{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}#approve{background:#b998ff;color:#1a1324}#walletStatus{white-space:pre-line}#choices{margin-top:10px!important}
+#wallet {margin-bottom:14px;overflow-wrap:anywhere}#wallet button,#wallet input{padding:8px 12px}#wallet input{width:100px}#wallet .row{justify-content:flex-start;margin:0;gap:10px}#wallet small{display:block;margin-top:8px}#wallet [hidden]{display:none!important}#wallet summary{margin-top:10px}#walletLog a{display:block;margin:6px 0}#walletStatus{white-space:pre-line}#choices{margin-top:10px!important}
 #solAmount{flex:1 1 68px;width:0;min-width:55px;margin:0;padding:6px 8px;color:inherit;font-size:16px}.amountRow{margin-top:6px}#walletLog{overflow-wrap:anywhere}#nextSol,#cash{overflow-wrap:anywhere}#route{color:#b998ff} 
 #wallet .walletTop{gap:9px}#funds{margin-right:auto;font-size:13px}
 #wallet .walletTop>b{font-size:12px;color:#e7dbff}
@@ -49,7 +49,6 @@
 <small id="route">SOL → token → SOL · Pump.fun and PumpSwap</small>
 <details id="records" hidden><summary>Wallet history</summary><div id="walletLog"></div></details>
 </section>
-<dialog id="review"><b id="orderTitle" class="big"></b><p id="terms"></p><div class="pair"><button id="cancelOrder">Cancel</button><button id="approve">Approve</button></div></dialog>
 <form class="card" id="selectCoin">
 <label class="cap" for="coin">Solana mint</label>
 <input id="coin" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste token mint address">
@@ -104,6 +103,6 @@
 <script src="assets/vhouse-public-config.js"></script>
 <script src="assets/vhouse-auth.js"></script>
 <script src="assets/vhouse-market-data.js?v=sol1"></script>
-<script src="assets/vboy.js?v=slippage3"></script>
+<script src="assets/vboy.js?v=direct3"></script>
 <script src="assets/window.js?v=manual-wallet1"></script><script src="assets/clone.js?v=watch5min1"></script></body></html>
 
