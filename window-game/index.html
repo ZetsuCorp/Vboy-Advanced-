@@ -37,12 +37,12 @@
 </style></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>THE WINDOW GAME &nbsp; / &nbsp; <b class="y">ROUND SIMULATOR · FAKE SOL</b></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
-<div class="row walletTop" id="walletTop"><b class="cap">Practice funds</b><span id="funds" class="v"></span><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="Practice PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
+<div class="row walletTop" id="walletTop"><b class="cap">Practice funds</b><span id="funds" class="v"></span><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="VBoy PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
 <button id="refresh" hidden>Refresh</button><button id="lock" hidden>Lock</button></div>
 <div id="walletGrid" hidden>
 <section class="walletBalance"><h2>Simulated balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small></section>
 </div>
-<small id="walletStatus" role="status">Practice PIN: 1234A</small>
+<small id="walletStatus" role="status">Unlock with your VBoy PIN.</small>
 <details id="records" hidden><summary>Practice wallet history</summary><div id="walletLog"></div></details>
 </section>
 <form class="card" id="selectCoin">
@@ -96,7 +96,9 @@
 <small>Play starts Capture from the last five active one-second candles on the chart. The first threshold is their absolute price change. Later captures use the median absolute five-candle move from available rolling history. A larger drop resets Capture. A larger rebound from the low triggers Buy. Otherwise the next five active one-second candles decide. A higher close triggers Buy, and a flat or lower close restarts Capture. RIDE and its five-minute clock start at BUY. Each new swap during RIDE gets five votes. Reaching +0.25%, falling one goal distance from the ride high and a confirmed downturn each add 20% for YES. Time and velocity each add 20% for NO on the same check of whether all selected rounds have closed. A score above 50% requests a sale quote. A confirmed sale returns to WAIT. Below 50% holds. Five-minute reviews and dynamic intervals continue. Reset and reload start a fresh practice wallet with 1 fake SOL. Practice credits cover any shortfall and are excluded from trading profit. Fills include estimated pool impact. Network fees and account rent are excluded.</small></details>
 <details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, using the latest available batch. Provider data may be delayed. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. The clock continues during feed gaps. The Watcher evaluates new swaps as they arrive. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
 <footer>THE WINDOW GAME &nbsp; / &nbsp; <span id="footPair"></span></footer></main>
+<script src="../assets/vhouse-public-config.js"></script>
+<script src="../assets/vhouse-auth.js"></script>
 <script src="../assets/vhouse-market-data.js?v=sol1"></script>
-<script src="practice-wallet.js"></script>
+<script src="practice-wallet.js?v=vboy-pin"></script>
 <script src="simulator.js?v=practice4"></script>
 <script src="../assets/window.js?v=practice3"></script></body></html>
