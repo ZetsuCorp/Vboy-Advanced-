@@ -80,6 +80,7 @@ function ingest(data){
 }
 function drain(){
  const now=feedNow();
+ if(capture?.awaitingClose&&capture.second<Math.floor(now/1000))checkCapture();
  while(queue.length&&queue[0].time<=now){
   const q=queue.shift();
   q.id=++seq;
@@ -452,7 +453,56 @@ const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
  rideTrades=0;lastVote=null;
- high=low=price;capturing=false;riding=dir===1;evidence=null
+ high=low=price;capture=null;capturing=false;riding=dir===1;evidence=null
+}
+// Use completed active seconds from the preceding five minutes. Freeze the
+// median for each capture so the move being tested cannot move its own goal.
+function captureThreshold(swaps,time){
+ const bars=secondCandles(swaps.filter(q=>q.time>time-300000&&Math.floor(q.time/1000)<Math.floor(time/1000)));
+ const moves=[];
+ for(let i=4;i<bars.length;i++){
+  const open=bars[i-4].o;
+  moves.push(Math.abs(bars[i].c/open-1))
+ }
+ if(!moves.length)return null;
+ moves.sort((a,b)=>a-b);
+ const mid=Math.floor(moves.length/2);
+ return moves.length%2?moves[mid]:(moves[mid-1]+moves[mid])/2
+}
+let capture=null;
+function beginCapture(reason){
+ capturing=true;low=price;
+ capture={anchor:price,threshold:captureThreshold(tape,quote.time),second:Math.floor(quote.time/1000),count:0,awaitingClose:false};
+ observe('Capture',reason)
+}
+function checkCapture(){
+ if(!capturing||!active||!watching()||broker.busy)return false;
+ const second=Math.floor(quote.time/1000);
+ if(second>capture.second){capture.second=second;capture.count++}
+ capture.awaitingClose=false;
+ const limit=capture.threshold;
+ if(limit!==null){
+  if((capture.anchor-price)/capture.anchor>limit+1e-12){
+   beginCapture('Downward threshold crossed');
+   return false
+  }
+  if((price-low)/low>limit+1e-12){
+   enterRide('Upward threshold crossed');
+   return true
+  }
+ }
+ // Count a candle once, after its final swap in this batch.
+ if(capture.count<5)return false;
+ if(second>=Math.floor(feedNow()/1000)||queue.length&&Math.floor(queue[0].time/1000)===second){
+  capture.awaitingClose=true;
+  return false
+ }
+ if(price>capture.anchor){
+  enterRide('Five candles closed higher');
+  return true
+ }
+ beginCapture('Five candles closed flat or lower');
+ return false
 }
 function estimate(){
  const last=tape.length-1,n=Math.min(block.size,Math.floor(last/2));
@@ -483,10 +533,10 @@ function watch(){
  if((dir<0&&!capturing)||price<low)low=price;
  evidence=estimate();
  if(auto&&dir<0&&!capturing&&price<high){
-  capturing=true;low=price;observe('Capture','Price fell from high')
+  beginCapture('Price fell from high')
  }
  if(auto&&block.n>0){
-  if(dir<0&&capturing&&evidence?.turned){enterRide('Rebound confirmed');return}
+  if(dir<0&&checkCapture())return
   if(riding){
    lastVote=evaluateRide();
    if(lastVote.action==='RESET'){
@@ -664,7 +714,7 @@ function render(){
  put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':active&&!position?'WAIT':watching()&&!pick&&ok?(position?phase():'WAIT'):d?(d===1?'↑ BUY':'↓ SELL'):'—','big '+col(d));
 
  put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):active&&!position?feedStatus():position&&watching()?
-  (dir<0?(capturing?'CAPTURE · Low $'+fmt(low)+' · Waiting for rebound':'WAIT · Tracking high $'+fmt(high)):
+  (dir<0?(capturing?'CAPTURE · '+Math.min(5,capture.count)+'/5 · Low $'+fmt(low)+(capture.threshold===null?'':' · ±'+(capture.threshold*100).toFixed(3)+'%'):'WAIT · Tracking high $'+fmt(high)):
   'RIDE · Peak $'+fmt(high)+' · Watching all five signals'):
   position?why:pick?'Manual opening choice':ok?(watching()?'Wait for a dip after Play':'Choose BUY manually'):feedStatus());
  put('clockLabel',collecting()?'Market collection':synced&&!position&&!over?'Collection complete':position&&dir<0?'Window clock · starts at BUY':'Window clock');
