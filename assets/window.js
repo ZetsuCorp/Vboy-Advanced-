@@ -495,20 +495,22 @@ function checkWait(snapshot){
  const {bars,at}=snapshot||captureSnapshot();
  if(bars.length!==5)return false;
  waitSignaled=true;
+ return evaluateCapture({bars,at},'Price fell from high')
+}
+function evaluateCapture({bars,at},reason){
  capturing=true;
  low=Math.min(...bars.map(b=>b.l));
- observe('Capture','Price fell from high');
+ observe('Capture',reason);
  // entry is already set by begin(). Use only information through each close.
  let peak=-Infinity;
- const votes=bars.map(bar=>{
+ function rideVote(bar){
   peak=Math.max(peak,bar.h);
   const signal=estimate(bar.last,at,1,peak,bar.c);
-  return evaluateRide(bar.c,peak,signal)
- });
- const countRide=v=>v.action==='RIDE'?1:0;
- const firstThree=countRide(votes[0])+countRide(votes[1])+countRide(votes[2]);
+  return evaluateRide(bar.c,peak,signal).action==='RIDE'?1:0
+ }
+ const firstThree=rideVote(bars[0])+rideVote(bars[1])+rideVote(bars[2]);
  const direction=firstThree>=2?'RIDE':'RESET';
- const totalRide=firstThree+countRide(votes[3])+countRide(votes[4]);
+ const totalRide=firstThree+rideVote(bars[3])+rideVote(bars[4]);
  decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
  capturing=false;
  if(totalRide<3){observe('Hold',decision+' · WAIT');return false}
@@ -583,7 +585,8 @@ function startObservedRound(){
   const snapshot=captureSnapshot(),{bars}=snapshot;
   high=Math.max(...bars.map(b=>b.h));
   low=Math.min(...bars.map(b=>b.l));
-  checkWait(snapshot)
+  checkWait(snapshot);
+  if(!waitSignaled)evaluateCapture(snapshot,'Last five chart candles')
  }
 }
 $('play').onclick=()=>{
