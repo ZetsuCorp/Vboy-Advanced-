@@ -87,7 +87,6 @@ function ingest(data){
 }
 function drain(){
  const now=feedNow();
- if(capture?.awaitingClose&&capture.second<Math.floor(now/1000))checkCapture();
  while(queue.length&&queue[0].time<=now){
   const q=queue.shift();
   q.id=++seq;
@@ -269,13 +268,13 @@ function voteTable(events,table){
 }
 
 let rideTrades=0,lastVote=null;
-function evaluateRide(){
+function evaluateRide(mark=price,peak=high,signal=evidence){
  // The final sale completes the selected round count, so both inverted completion votes
  // contribute during every active ride, including the final one.
  const complete=rows.length>=roundLimit;
- const reached=price>=entry*(1+.0025-1e-12);
- const far=(high-price)/entry>=.0025-1e-12;
- return scoreVotes(reached,far,!!evidence?.turned,complete,complete)
+ const reached=mark>=entry*(1+.0025-1e-12);
+ const far=(peak-mark)/entry>=.0025-1e-12;
+ return scoreVotes(reached,far,!!signal?.turned,complete,complete)
 }
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
 function record(event,reason,extra={}){
@@ -465,75 +464,75 @@ const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
  rideTrades=0;lastVote=null;
- high=low=price;capture=null;capturing=false;riding=dir===1;evidence=null
+ high=low=price;waitSignaled=false;capturing=false;riding=dir===1;evidence=null
 }
-// Use completed active seconds from the preceding five minutes. Freeze the
-// median for each capture so the move being tested cannot move its own goal.
-function captureThreshold(swaps,time){
- const bars=secondCandles(swaps.filter(q=>q.time>time-300000&&Math.floor(q.time/1000)<Math.floor(time/1000)));
- const moves=[];
- for(let i=4;i<bars.length;i++){
-  const open=bars[i-4].o;
-  moves.push(Math.abs(bars[i].c/open-1))
+// Use the same active seconds as chartBars, walking backwards only through
+// the latest five. Keep each close's swap index for the existing reversal test.
+function captureSnapshot(){
+ const first=tape[0]?.time??Infinity;
+ let offset=older.length;
+ while(offset&&older[offset-1].time>=first)offset--;
+ const at=i=>i<offset?older[i]:tape[i-offset];
+ const bars=[];
+ let i=offset+tape.length-1;
+ while(i>=0&&bars.length<5){
+  const last=i,close=at(i).p,second=Math.floor(at(i).time/1000);
+  let peak=close,bottom=close;
+  do{
+   const p=at(i--).p;
+   peak=Math.max(peak,p);bottom=Math.min(bottom,p)
+  }while(i>=0&&Math.floor(at(i).time/1000)===second);
+  const open=i>=0?at(i).p:at(0).p;
+  bars.push({last,c:close,h:Math.max(open,peak),l:Math.min(open,bottom)})
  }
- if(!moves.length)return null;
- moves.sort((a,b)=>a-b);
- const mid=Math.floor(moves.length/2);
- return moves.length%2?moves[mid]:(moves[mid-1]+moves[mid])/2
+ return {bars:bars.reverse(),at}
 }
-let capture=null;
-function beginCapture(reason){
- capturing=true;low=price;
- capture={anchor:price,threshold:captureThreshold(tape,quote.time),second:Math.floor(quote.time/1000),count:0,awaitingClose:false};
- observe('Capture',reason)
+let waitSignaled=false;
+function checkWait(snapshot){
+ if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return false;
+ if(price>=high){waitSignaled=false;return false}
+ if(waitSignaled||!freshTrade())return false;
+ const {bars,at}=snapshot||captureSnapshot();
+ if(bars.length!==5)return false;
+ waitSignaled=true;
+ capturing=true;
+ low=Math.min(...bars.map(b=>b.l));
+ observe('Capture','Price fell from high');
+ // entry is already set by begin(). Use only information through each close.
+ let peak=-Infinity;
+ const votes=bars.map(bar=>{
+  peak=Math.max(peak,bar.h);
+  const signal=estimate(bar.last,at,1,peak,bar.c);
+  return evaluateRide(bar.c,peak,signal)
+ });
+ const countRide=v=>v.action==='RIDE'?1:0;
+ const firstThree=countRide(votes[0])+countRide(votes[1])+countRide(votes[2]);
+ const direction=firstThree>=2?'RIDE':'RESET';
+ const totalRide=firstThree+countRide(votes[3])+countRide(votes[4]);
+ decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
+ capturing=false;
+ if(totalRide<3){observe('Hold',decision+' · WAIT');return false}
+ enterRide(decision);
+ return true
 }
-function checkCapture(){
- if(!capturing||!active||!watching()||broker.busy)return false;
- const second=Math.floor(quote.time/1000);
- if(second>capture.second){capture.second=second;capture.count++}
- capture.awaitingClose=false;
- const limit=capture.threshold;
- if(limit!==null){
-  if((capture.anchor-price)/capture.anchor>limit+1e-12){
-   beginCapture('Downward threshold crossed');
-   return false
-  }
-  if((price-low)/low>limit+1e-12){
-   enterRide('Upward threshold crossed');
-   return true
-  }
- }
- // Count a candle once, after its final swap in this batch.
- if(capture.count<5)return false;
- if(second>=Math.floor(feedNow()/1000)||queue.length&&Math.floor(queue[0].time/1000)===second){
-  capture.awaitingClose=true;
-  return false
- }
- if(price>capture.anchor){
-  enterRide('Five candles closed higher');
-  return true
- }
- beginCapture('Five candles closed flat or lower');
- return false
-}
-function estimate(){
- const last=tape.length-1,n=Math.min(block.size,Math.floor(last/2));
+function estimate(last=tape.length-1,at=i=>tape[i],side=dir,edge=side<0?low:high,mark=price){
+ const n=Math.min(block.size,Math.floor(last/2));
  if(n<1)return null;
  function sample(end){
-  const a=tape[end-n],b=tape[end];
+  const a=at(end-n),b=at(end);
   let buy=0,sell=0,travel=0;
   for(let i=end-n+1;i<=end;i++){
-   const q=tape[i];
+   const q=at(i);
    buy+=Math.max(0,q.flow||0);sell+=Math.max(0,-q.flow||0);
-   travel+=Math.abs(q.p-tape[i-1].p)
+   travel+=Math.abs(q.p-at(i-1).p)
   }
   return {buy,sell,travel,speed:100*(b.p/a.p-1)/Math.max(1,(b.time-a.time)/1000)}
  }
  const recent=sample(last),prior=sample(last-n);
  const acceleration=recent.speed-sample(last-1).speed,step=(recent.travel+prior.travel)/(2*n);
- const edge=dir<0?low:high,back=(price-edge)*-dir;
- const sign=-dir,pressure=recent.buy-recent.sell;
- const turned=sign*(price-tape[last-1].p)>0&&back>=step&&sign*pressure>0&&sign*tape[last].flow>0&&
+ const back=(mark-edge)*-side;
+ const sign=-side,pressure=recent.buy-recent.sell;
+ const turned=sign*(mark-at(last-1).p)>0&&back>=step&&sign*pressure>0&&sign*at(last).flow>0&&
    (sign*recent.speed>0||sign*acceleration>0);
  return {n,turned,step,back,buy:recent.buy,sell:recent.sell,speed:recent.speed,acceleration}
 }
@@ -543,12 +542,9 @@ function watch(){
  if(full)carry=block.remainder;
  if(price>high){high=price;if(riding)peakAt=elapsed}
  if((dir<0&&!capturing)||price<low)low=price;
- evidence=estimate();
- if(auto&&dir<0&&!capturing&&price<high){
-  beginCapture('Price fell from high')
- }
+ evidence=dir<0&&auto?null:estimate();
+ if(auto&&dir<0&&checkWait())return;
  if(auto&&block.n>0){
-  if(dir<0&&checkCapture())return
   if(riding){
    lastVote=evaluateRide();
    if(lastVote.action==='RESET'){
@@ -584,15 +580,10 @@ function startObservedRound(){
  if(watching())pick=0;
  begin();
  if(watching()){
-  const bars=chartBars().slice(-5);
+  const snapshot=captureSnapshot(),{bars}=snapshot;
   high=Math.max(...bars.map(b=>b.h));
   low=Math.min(...bars.map(b=>b.l));
-  capturing=true;
-  const anchor=bars[0].o;
-  capture={anchor,threshold:Math.abs(bars[4].c/anchor-1),second:bars[4].t,count:5,awaitingClose:false};
-  note='Capture started from the last five chart candles.';
-  observe('Capture',note);
-  checkCapture()
+  checkWait(snapshot)
  }
 }
 $('play').onclick=()=>{
@@ -737,11 +728,11 @@ function render(){
  put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':active&&!position?'WAIT':watching()&&!pick&&ok?(position?phase():'WAIT'):d?(d===1?'↑ BUY':'↓ SELL'):'—','big '+col(d));
 
  put('reason',over?'Window closed':recovering?note:paused?(simulated?note:'Paused'):active&&!position?feedStatus():position&&watching()?
-  (dir<0?(capturing?'CAPTURE · '+Math.min(5,capture.count)+'/5 · Low $'+fmt(low)+(capture.threshold===null?'':' · ±'+(capture.threshold*100).toFixed(3)+'%'):'WAIT · Tracking high $'+fmt(high)):
+  (dir<0?(capturing?'CAPTURE · 5/5 · Low $'+fmt(low):'WAIT · Tracking high $'+fmt(high)):
   'RIDE · Peak $'+fmt(high)+' · Watching all five signals'):
-  position?why:pick?'Manual opening choice':ok?(watching()?'Play starts Capture from the last five candles':'Choose BUY manually'):feedStatus());
+  position?why:pick?'Manual opening choice':ok?(watching()?'Play starts WAIT · Tracking the high':'Choose BUY manually'):feedStatus());
  const beforeRide=!over&&!units&&!riding;
- const countBeforeBuy=capturing?Math.min(5,capture.count):Math.min(5,chartBars().length);
+ const countBeforeBuy=position?5:Math.min(5,chartBars().length);
  put('clockLabel',beforeRide&&watching()?'Capture · chart candles':beforeRide?'Window clock · starts at BUY':'Window clock');
  put('clock',beforeRide?(watching()?countBeforeBuy+' / 5':'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
