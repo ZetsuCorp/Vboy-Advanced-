@@ -148,7 +148,6 @@ async function historyData(){
  }catch(e){historyNote=e.message+' · Retrying day snapshot.'}finally{historyBusy=false}
 }
 function feedStatus(){
- if(pool&&watching()&&!position&&chartBars().length<5)return 'Capture · '+chartBars().length+'/5 chart candles'+(feedNote?' · '+feedNote:'');
  if(!pool||feedNote)return feedNote;
  if(!live())return 'Checking market feed…';
  if(!quote||!tape.length)return 'Watching the market · Waiting for the next trade';
@@ -385,7 +384,7 @@ const live=()=>lastSuccess>0&&Date.now()-lastSuccess<30000;
 const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
 const freshTrade=()=>live()&&quote&&quote.time<=feedNow()&&feedNow()-quote.time<30000;
 const dayOpenReady=()=>opening>0&&dateKey===dayKey(feedNow());
-const ready=()=>!!quote&&(watching()?position||chartBars().length>=5:live()&&tape.length>0&&dayOpenReady());
+const ready=()=>!!quote&&(watching()||live()&&tape.length>0&&dayOpenReady());
 function setBlock(){
  prune(feedNow());
  blockVolume=tape.length;
@@ -464,7 +463,7 @@ const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
  rideTrades=0;lastVote=null;
- high=low=price;waitSignaled=false;capturing=false;riding=dir===1;evidence=null
+ high=low=price;capturing=false;riding=dir===1;evidence=null
 }
 // Use the same active seconds as chartBars, walking backwards only through
 // the latest five. Keep each close's swap index for the existing reversal test.
@@ -487,14 +486,11 @@ function captureSnapshot(){
  }
  return {bars:bars.reverse(),at}
 }
-let waitSignaled=false;
-function checkWait(snapshot){
+function checkWait(){
  if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return false;
- if(price>=high){waitSignaled=false;return false}
- if(waitSignaled||!freshTrade())return false;
- const {bars,at}=snapshot||captureSnapshot();
+ if(price>=high||!freshTrade())return false;
+ const {bars,at}=captureSnapshot();
  if(bars.length!==5)return false;
- waitSignaled=true;
  capturing=true;
  low=Math.min(...bars.map(b=>b.l));
  observe('Capture','Price fell from high');
@@ -511,7 +507,7 @@ function checkWait(snapshot){
  const totalRide=firstThree+countRide(votes[3])+countRide(votes[4]);
  decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
  capturing=false;
- if(totalRide<3){observe('Hold',decision+' · WAIT');return false}
+ if(totalRide<3){observe('Hold',decision+' · WAIT');high=price;return false}
  enterRide(decision);
  return true
 }
@@ -580,10 +576,8 @@ function startObservedRound(){
  if(watching())pick=0;
  begin();
  if(watching()){
-  const snapshot=captureSnapshot(),{bars}=snapshot;
-  high=Math.max(...bars.map(b=>b.h));
-  low=Math.min(...bars.map(b=>b.l));
-  checkWait(snapshot)
+  high=Math.max(price,...tape.slice(-Math.max(1,Math.round(tape.length/20))).map(q=>q.p));
+  checkWait()
  }
 }
 $('play').onclick=()=>{
@@ -732,9 +726,8 @@ function render(){
   'RIDE · Peak $'+fmt(high)+' · Watching all five signals'):
   position?why:pick?'Manual opening choice':ok?(watching()?'Play starts WAIT · Tracking the high':'Choose BUY manually'):feedStatus());
  const beforeRide=!over&&!units&&!riding;
- const countBeforeBuy=position?5:Math.min(5,chartBars().length);
- put('clockLabel',beforeRide&&watching()?'Capture · chart candles':beforeRide?'Window clock · starts at BUY':'Window clock');
- put('clock',beforeRide?(watching()?countBeforeBuy+' / 5':'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
+ put('clockLabel',beforeRide&&watching()?'WAIT':beforeRide?'Window clock · starts at BUY':'Window clock');
+ put('clock',beforeRide?(watching()?clock(waiting):'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
  $('bar').style.cssText='width:'+Math.min(100,Math.abs(p)*(dir<0?100:40000))+'%;background:'+(p<0?'#ff8099':'#63efba');
  put('percent',position&&dir>0?Math.round(Math.abs(p)*40000)+'% '+(p<0?'away':'complete'):'');
