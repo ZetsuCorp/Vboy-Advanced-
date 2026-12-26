@@ -322,12 +322,12 @@ const broker=(()=>{
    check((direct||ready()&&freshTrade())&&unlocked(),direct?'Unlock the wallet to trade.':'Feed or wallet unavailable. Resume to request a new quote.');
    if(!direct&&watching()){
     check(run&&run.session===token&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
-    check(q.slippagePercent===1,'Unexpected swap tolerance.');
+    check(q.slippagePercent===3,'Unexpected swap tolerance.');
     if(buying){
      const maximum=BigInt(q.maxWalletDebitLamports);
      const tradeLimit=BigInt(q.solLimitLamports);
      const costs=BigInt(q.networkFeeLamports)+BigInt(q.accountRentLamports);
-     check(tradeLimit>0n&&tradeLimit<=(allocation*101n+99n)/100n&&maximum<=tradeLimit+costs,'Quote exceeds the trade limit plus fees and rent.');
+     check(tradeLimit>0n&&tradeLimit<=(allocation*103n+99n)/100n&&maximum<=tradeLimit+costs,'Quote exceeds the trade limit plus fees and rent.');
      if(run.overhead===null)run.overhead=maximum>allocation?maximum-allocation:0n;
      check(maximum<=allocation+run.overhead,'Maximum debit exceeds the run limit. Trading paused.');
     }
