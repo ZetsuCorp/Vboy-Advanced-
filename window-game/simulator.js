@@ -202,6 +202,7 @@ const broker=(()=>{
     delta=estimatedOutput(quoted,Number(count)/Number(scale)*Number(mark))
    }
    const {signature,line}=practiceWallet.applyFill(mint,coin,mintDecimals,buying,count,delta);
+   markChartFill(buying,Math.abs(Number(delta))/1e9*sol/(Number(count)/10**mintDecimals),quote?.time);
    settle({signature,buying,roundQuantity,direct:!decision,reason:decision?.reason||'Manual',vote:decision?.vote||null},count,delta,sol);
    message('Simulated '+line)
   }catch(error){

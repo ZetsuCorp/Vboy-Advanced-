@@ -387,6 +387,7 @@ function exportReport(csv){
 $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
 function reset(){
+ chartFills.length=0;
  displayedVote=null;
  broker.clearAllocation();
  recovering=false;
@@ -668,10 +669,114 @@ function secondCandles(swaps){
  swaps.forEach((swap,index)=>appendCandle(bars,swap,index));
  return bars
 }
+// Chart annotations use the existing active-second time axis, never a trading timer.
+const chartFills=[];
+function markChartFill(buy,price,time){
+ if(!(price>0&&Number.isFinite(price)))return;
+ const t=Math.floor((time||quote?.time||Date.now())/1000);
+ const range=capturedWindow?{high:capturedWindow.high,low:capturedWindow.low}:null;
+ chartFills.push({buy,price,t,range})
+}
+function chartAnnotations(visible){
+ const first=visible[0].t;
+ const fills=[];
+ for(let i=chartFills.length-1;i>=0;i--){
+  const f=chartFills[i];
+  if(f.t<first)continue;
+  const j=visible.findIndex(b=>b.t>=f.t);
+  const index=j<0?visible.length-1:j===0||visible[j].t===f.t?j:
+   j-1+(f.t-visible[j-1].t)/(visible[j].t-visible[j-1].t);
+  fills.push({...f,index})
+ }
+ const prior=fills.find(f=>f.range);
+ const range=capturedWindow||prior?.range;
+ return {fills,range}
+}
+let animateChart=0;
+function paintWindow(w,h,plot){
+ cancelAnimationFrame(animateChart);
+ const canvas=$('chartFX'),k=devicePixelRatio||1;
+ if(!canvas)return;
+ canvas.width=Math.round(w*k);canvas.height=Math.round(h*k);
+ if(!plot)return;
+ const g=canvas.getContext('2d');g.scale(k,k);
+ const {left,right,top,base,X,Y,bands,fills,compact}=plot;
+ const gold='#ffd47d',mint='#53ffbd',rose='#ff778d';
+ const motion=!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+ const pins=fills.map(f=>({...f,x:X(f.index),y:Y(f.price),color:f.buy?mint:rose}));
+ const occupied=[];
+ const font=compact?9:10;
+ function line(x,y,x2,y2,c){
+  g.strokeStyle=c;g.beginPath();g.moveTo(x,y);g.lineTo(x2,y2);g.stroke()
+ }
+ function text(s,x,y,c,size){
+  g.fillStyle=c;g.font='bold '+size+'px system-ui,sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(s,x,y)
+ }
+ function badge(x,y,width,height,bg,stroke){
+  const l=x-width/2,r=x+width/2,t=y-height/2,b=y+height/2;
+  g.beginPath();g.moveTo(l+6,t);g.lineTo(r,t);g.lineTo(r,b-6);g.lineTo(r-6,b);g.lineTo(l,b);g.lineTo(l,t+6);g.closePath();
+  g.fillStyle=bg;g.fill();g.strokeStyle=stroke;g.stroke()
+ }
+ const seen=new Set();
+ for(const pin of pins){
+  if(seen.has(pin.buy))continue;
+  seen.add(pin.buy);
+  const label='$'+fmt(pin.price);
+  g.font='bold '+font+'px system-ui,sans-serif';
+  const width=Math.ceil(g.measureText(label).width)+16;
+  for(const distance of [48,75,101,127]){
+   for(const d of pin.buy?[1,-1]:[-1,1]){
+    const x=clamp(pin.x,left+width/2+2,right-width/2-2),y=pin.y+d*distance;
+    if(y<top+20||y>base+12||occupied.some(b=>Math.abs(x-b.x)<width+6&&Math.abs(y-b.y)<44))continue;
+    if(pins.some(p=>Math.abs(p.x-x)<width/2+5&&Math.abs(p.y-y)<25))continue;
+    pin.box={x,y,width,label,d};occupied.push(pin.box);break
+   }
+   if(pin.box)break
+  }
+ }
+ let previous=-100;
+ function frame(now){
+  if(motion&&(bands.length||pins.length))animateChart=requestAnimationFrame(frame);
+  if(now-previous<40)return;
+  previous=now;g.clearRect(0,0,w,h);g.save();
+  const beat=motion?(Math.sin(now/380)+1)/2:.5;
+  g.lineWidth=1.25;
+  for(const b of bands){
+   g.shadowColor='#ae6bff';g.shadowBlur=4+beat*4;
+   g.setLineDash([7,5]);g.lineDashOffset=(b.name==='HIGH'?1:-1)*(now/70%12);
+   line(left,b.y,right,b.y,gold);
+   g.setLineDash([]);g.shadowBlur=0;
+   if(b.label===undefined)continue;
+   line(right,b.y,right+7,b.label,gold);
+   const x=(w+right+4)/2;
+   badge(x,b.label,w-right-10,27,'#302043',gold);
+   text(b.name,x,b.label-5,gold,9);text('$'+fmt(b.p),x,b.label+5.5,'#fff0ba',font)
+  }
+  for(const p of pins){
+   const {x,y,color,box}=p;
+   const d=box?.d??(p.buy?1:-1);
+   if(box){
+    const by=box.y+d*(beat-.5)*3;
+    line(x,y,box.x,by-d*16,color);
+    g.shadowColor=color;g.shadowBlur=4+beat*3;
+    badge(box.x,by,box.width,33,p.buy?'#092d29':'#391326',color);
+    g.shadowBlur=0;
+    text(p.buy?'▲ BUY':'▼ SELL',box.x,by-6,color,11);
+    text(box.label,box.x,by+7,'#fff',font)
+   }
+   g.fillStyle=color;g.beginPath();g.moveTo(x,y+6*d);g.lineTo(x-4,y+13*d);g.lineTo(x+4,y+13*d);g.fill();
+   if(box){g.globalAlpha=.45*(1-beat);g.beginPath();g.arc(x,y,6+beat*7,0,Math.PI*2);g.strokeStyle=color;g.stroke();g.globalAlpha=1}
+   g.beginPath();g.arc(x,y,3.7,0,Math.PI*2);g.fillStyle='#0b0914';g.fill();g.lineWidth=2;g.strokeStyle=color;g.stroke();g.lineWidth=1.25
+  }
+  g.restore()
+ }
+ frame(performance.now())
+}
 function drawCandles(g,w,h){
  const bg='#090912',grid='#1b1b29',ink='#bfc0cf',muted='#989aaa',up='#23c77b',down='#ff6040';
  g.fillStyle=bg;g.fillRect(0,0,w,h);
- if(w<160||h<120)return;
+ if(w<160||h<120)return paintWindow(w,h,null);
  const compact=w<480;
  g.font=(compact?'10':'11')+'px system-ui, sans-serif';g.textBaseline='middle';
  function label(value,x,y,color=ink,align='left'){
@@ -684,11 +789,11 @@ function drawCandles(g,w,h){
  const bars=chartBars(),last=bars.at(-1);
  label('1s',10,15,'#f2f2fc');
  if(!last){
-  label('Waiting for swaps…',w/2,h/2,muted,'center');return
+  paintWindow(w,h,null);label('Waiting for swaps…',w/2,h/2,muted,'center');return
  }
  const color=b=>b.c<b.o?down:up;
  const value=p=>p<1e-7||p>=1e7?p.toExponential(4):String(Number(p.toPrecision(6)));
- const axis=Math.ceil(Math.max(66,g.measureText('$'+value(last.c)).width+18));
+ const axis=Math.ceil(Math.max(compact?86:96,g.measureText('$'+value(last.c)).width+22));
  const left=8,right=w-axis,bottom=h-25,top=compact?58:43,base=bottom-Math.round(h*.19);
  // Like a trading chart, space active seconds equally and label their actual times.
  const plot=right-left,capacity=Math.max(5,Math.floor(plot/(compact?7:9)));
@@ -697,11 +802,21 @@ function drawCandles(g,w,h){
  const X=i=>Math.round(left+plot*.91-(visible.length-i-.5)*pitch);
  const aim=dir<0?high:entry*1.0025;
  const levels=position?[entry,aim].filter(p=>p>0):[];
+ const {range,fills}=chartAnnotations(visible);
+ if(range)levels.push(range.low,range.high);
+ for(const fill of fills)levels.push(fill.price);
  const lowPrice=Math.min(...visible.map(b=>b.l),...levels),highPrice=Math.max(...visible.map(b=>b.h),...levels);
  const pad=Math.max(highPrice*.00005,(highPrice-lowPrice)*.1);
  const lo=Math.max(0,lowPrice-pad),hi=highPrice+pad;
  const Y=p=>Math.round(base-(p-lo)/(hi-lo)*(base-top));
  const lastY=Y(last.c),tint=color(last);
+ const bands=range?[{y:Y(range.high),name:'HIGH',p:range.high},{y:Y(range.low),name:'LOW',p:range.low}]:[];
+ const current={y:lastY};
+ const tags=[...bands,current].sort((a,b)=>a.y-b.y);
+ let limit=top+14;
+ for(const tag of tags){tag.label=Math.max(limit,tag.y);limit=tag.label+30}
+ limit=base;
+ for(const tag of tags.reverse()){tag.label=Math.min(limit,tag.label);limit=tag.label-30}
  const volume=last.volume.toLocaleString('en-US',{maximumFractionDigits:2});
  const fields=[['O',last.o],['H',last.h],['L',last.l],['C',last.c]];
  const lineWidth=fields.reduce((n,[name,p])=>n+g.measureText(name+' '+value(p)).width+10,0);
@@ -724,9 +839,15 @@ function drawCandles(g,w,h){
  const step=[1,2,2.5,5,10].find(n=>n*power>=rawStep)*power;
  for(let tick=Math.ceil(lo/step);tick*step<=hi;tick++){
   const p=tick*step,y=Y(p);rule(left,y,right,y);
-  if(Math.abs(y-lastY)>15)label('$'+value(p),w-6,y,ink,'right')
+  if(tags.every(tag=>Math.abs(y-tag.label)>21))label('$'+value(p),w-6,y,ink,'right')
  }
  rule(right,top,right,bottom);rule(left,bottom,w,bottom);
+ if(range){
+  const ceiling=Y(range.high),floor=Y(range.low);
+  const glow=g.createLinearGradient(0,ceiling,0,Math.max(ceiling+1,floor));
+  glow.addColorStop(0,'#b26dff55');glow.addColorStop(.5,'#8a50ef2b');glow.addColorStop(1,'#b26dff55');
+  g.fillStyle=glow;g.fillRect(left,ceiling,right-left,Math.max(1,floor-ceiling))
+ }
  if(position){if(entry>0)rule(left,Y(entry),right,Y(entry),'#e9be68',[5,4]);if(aim>0)rule(left,Y(aim),right,Y(aim),'#67d8c1',[5,4])}
  const maxVolume=Math.max(...visible.map(b=>b.volume)),width=Math.min(compact?21:31,Math.max(3,2*Math.floor(pitch*.36)+1));
  for(const [i,b] of visible.entries()){
@@ -739,8 +860,10 @@ function drawCandles(g,w,h){
   g.fillRect(edge,Math.min(a,z),width,Math.max(2,Math.abs(a-z)))
  }
  rule(left,lastY,right,lastY,tint,[1,3]);
- g.fillStyle=tint;g.fillRect(right,lastY-9,axis,18);
- label('$'+value(last.c),w-6,lastY,'#070912','right')
+ rule(right,lastY,right+6,current.label,tint);
+ g.fillStyle=tint;g.fillRect(right+5,current.label-9,axis-5,18);
+ label('$'+value(last.c),w-6,current.label,'#070912','right');
+ paintWindow(w,h,{left,right,top,base,X,Y,bands,fills,compact})
 }
 function graph(id,a,mini){
  const c=$(id),g=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,k=devicePixelRatio||1;

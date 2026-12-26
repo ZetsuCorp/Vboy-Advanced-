@@ -208,6 +208,8 @@ const broker=(()=>{
   check(p.buying||count===p.saleQuantity,'Sale receipt mismatch.');
   check(p===pending&&unlocked(),'Unlock to finish verification.');
   setMintDecimals(p.decimals);
+  const chartCost=-flow-fee-p.rent;
+  markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,Number(item.blockTime)*1000);
   if(p.direct&&(p.buying||!p.roundQuantity)){
    manualPosition=p.buying?manualPosition+count:0n;
    // A wallet-only fill must never start a round or arm the Watcher.
