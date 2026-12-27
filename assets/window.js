@@ -362,7 +362,7 @@ function scoreVotes(goal,far,down,timeComplete,velocityComplete){
  const answers=[goal,far,down,timeComplete,velocityComplete];
  const points=answers.map((yes,i)=>(i<3?yes:!yes)?20:0);
  const score=points.reduce((sum,x)=>sum+x,0);
- return {answers,points,score,action:score>50?'RESET':'RIDE'}
+ return {answers,points,score,action:score>50?'YES':'NO'}
 }
 let displayedVote=null;
 function displayVotes(){
@@ -376,7 +376,7 @@ function displayVotes(){
   cell.children[2].textContent=vote?(points?'+20%':'0%'):'—'
  }
  cells[5].children[1].textContent=vote?vote.score+'%':'—';
- cells[5].children[2].textContent=current?.side==='BUY'?'Candle 5':'/ 100%';
+ cells[5].children[2].textContent='/ 100%';
  const final=cells[6];
  final.className=current?(current.yes?'lit':'negative'):'';
  final.children[0].textContent=current?.side||(riding?'SELL':'BUY');
@@ -394,12 +394,12 @@ function voteFields(v){
 function voteTable(events,table){
  const evaluations=events.filter(e=>e.decision);
  if(!evaluations.length)return '';
- return '<h2>Watcher votes</h2><p>Time and velocity each contribute 20% until '+roundLimit+' game rounds have closed. A score above 50% resets the position.</p><section>'+
+ return '<h2>Watcher votes</h2><p>Time and velocity each contribute 20% until '+roundLimit+' game rounds have closed. A score above 50% authorizes BUY in CAPTURE or SELL in RIDE.</p><section>'+
   table(['Round','Swap UTC','Goal','Distance','Downturn','Time','Velocity','Total','Decision'],
    evaluations.map(e=>[e.round,e.swap_utc.slice(11,19),...voteKeys.map(k=>e[k+'_answer']+' '+e[k+'_pct']+'%'),e.score_pct+'%',e.decision]))+'</section>'
 }
 
-let rideTrades=0,capturedWindow=null,rideStartId=0;
+let rideTrades=0,capturedWindow=null;
 function evaluateVote(mark,distance,signal){
  const complete=rows.length>=roundLimit;
  const reached=mark>=entry*(1+.25-1e-12);
@@ -601,7 +601,7 @@ function confirmedBuy(reason,fill){
  const mark=price;price=fill.tradePrice;
  const before=fees,signal=evidence,dipLow=capturedWindow?.low??low,dipHigh=capturedWindow?.high??high;
  dir=1;entry=price;elapsed=peakAt=0;reviewAt=300;
- buy(fill);rideStartId=quote.id;switches++;startLeg();why='Riding '+coin+' from purchase.';
+ buy(fill);switches++;startLeg();why='Riding '+coin+' from purchase.';
  evidence=signal;
  observe('BUY',reason,{signature:fill.signature,fill_usd:price,fee_paid:fees-before,capture_low_usd:dipLow,capture_high_usd:dipHigh});
  evidence=null;decision=reason;setBlock();note='BUY at $'+fmt(price)+' · RIDE';price=mark
@@ -626,42 +626,23 @@ function captureSnapshot({bars,swaps}=chartData()){
 function checkWait(snapshot){
  if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return;
  const {bars,at}=snapshot||captureSnapshot();
- if(bars.length!==5)return;
- return evaluateCapture({bars,at},'Last five chart candles')
+ if(!bars.length)return;
+ return evaluateCapture({bars,at},'Chart window')
 }
-function captureSignal({bars,at},side=1,afterId=null){
- // Use only information through each candle close.
- let peak=-Infinity,floor=Infinity,downturns=0,latest;
- function rideVote(bar){
-  peak=Math.max(peak,bar.h);
-  floor=Math.min(floor,bar.l);
-  const edge=side<0?floor:peak;
-  const signal=estimate(bar.last,at,side,edge,bar.c);
-  const vote=evaluateVote(bar.c,side*(edge-bar.c),signal);
-  latest=vote;
-  // CAPTURE's falling candles must not trigger a new position's drop exit.
-  if(vote.answers[2]&&(afterId===null||at(bar.last).id>afterId))downturns++;
-  return vote.action==='RIDE'?1:0
- }
- const firstThree=rideVote(bars[0])+rideVote(bars[1])+rideVote(bars[2]);
- const direction=firstThree>=2?'RIDE':'RESET';
- const totalRide=firstThree+rideVote(bars[3])+rideVote(bars[4]);
- return {direction,totalRide,peak,latest,drop:downturns>=3}
+function brainSignal(side,mark,distance,signal){
+ const vote=evaluateVote(mark,distance,signal);
+ const yes=vote.action==='YES';
+ const detail=side==='BUY'?'CAPTURE':'RIDE';
+ return {side,yes,vote,detail,reason:detail+' · '+vote.action+' '+vote.score+'%'}
 }
-function buySignal(snapshot){
- const {direction,totalRide,peak,latest}=captureSignal(snapshot,-1);
- return {side:'BUY',yes:totalRide>=3,vote:latest,detail:totalRide+'/5',peak,
-  reason:'CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE'}
+function buySignal({bars,at}){
+ const bar=bars.at(-1);
+ const signal=estimate(bar.last,at,-1,low,bar.c);
+ return brainSignal('BUY',bar.c,bar.c-low,signal)
 }
-function sellSignal(data){
+function sellSignal(){
  const distance=capturedWindow?price-capturedWindow.low:high-price;
- const vote=evaluateVote(price,distance,evidence);
- const snapshot=captureSnapshot(data);
- const dip=capturedWindow&&data.bars.at(-1).l<capturedWindow.low;
- const drop=snapshot.bars.length===5&&captureSignal(snapshot,1,rideStartId).drop;
- const reason=dip?'Dip below CAPTURE low':drop?'Five-candle drop':
-  vote.action==='RESET'?'SELL vote '+vote.score+'%':'';
- return {side:'SELL',yes:!!reason,vote,reason,detail:dip?'Dip':drop?'Drop':reason?'SELL':'RIDE'}
+ return brainSignal('SELL',price,distance,evidence)
 }
 // The vote strip and button handler consume the same decision.
 function applySignal(signal){
@@ -669,7 +650,7 @@ function applySignal(signal){
  if(!signal.yes)return false;
  const {side,reason,vote}=signal;
  if(side==='BUY')enterRide(reason,vote);
- else if(side==='SELL')finishSale(reason,{...vote,action:side});
+ else if(side==='SELL')finishSale(reason,vote);
  return true
 }
 function evaluateCapture(snapshot,reason){
@@ -680,9 +661,9 @@ function evaluateCapture(snapshot,reason){
  const signal=buySignal(snapshot);
  decision=signal.reason;
  capturing=false;
- if(signal.yes)capturedWindow={bars:bars.map(bar=>({...bar})),low,high:signal.peak};
+ if(signal.yes)capturedWindow={bars:bars.map(bar=>({...bar})),low,high:Math.max(...bars.map(b=>b.h))};
  if(applySignal(signal))return true;
- observe('Hold',decision+' · WAIT');return false
+ observe('Hold',decision,voteFields(signal.vote));return false
 }
 function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const n=Math.min(block.size,Math.floor(last/2));
@@ -714,9 +695,9 @@ function watch(data=chartData()){
  if((dir<0&&!capturing)||price<low)low=price;
  // Use the chart's rolling swaps for velocity and flow, excluding older candles.
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
- if(auto&&dir<0&&checkWait())return;
+ if(auto&&dir<0&&checkWait(captureSnapshot(data)))return;
  if(auto&&riding&&block.n>0){
-  const signal=sellSignal(data);
+  const signal=sellSignal();
   if(applySignal(signal))return;
   const {vote}=signal;
   observe('Vote','RIDE '+vote.score+'%',voteFields(vote))
