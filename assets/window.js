@@ -391,7 +391,7 @@ function record(event,reason,extra={}){
  partial_history:partialHistory(),five_min_at_interval_start:blockVolume,interval_size:b.size,interval_count:b.n,
  up:b.up,down:b.down,flat:b.flat,interval_start:b.start,fee_pct:feeRate()*100,
  fees_total:fees,units,cash:cap-stake,open_pnl:mark,balance:cap+mark,
- move_pct:entry?dir*(price-entry)/entry*100:0,above_target_usd:0,
+ move_pct:entry?dir*(price-entry)/entry*100:0,
  remaining_s:Math.max(0,300-elapsed),review_at_s:reviewAt,cumulative_net:cap+mark-startingAmount,
  goal_remaining:Math.max(0,startingAmount+earningsGoal-cap-mark),round_net:realized+mark,fill_usd:'',sale_net:'',fee_paid:0,...extra}
 }
@@ -430,7 +430,7 @@ function reportHTML(){
  const detail=events.filter(e=>e.event!=='Vote'&&(e.event!=='Hold'||e.reason.startsWith('5 min')));
  const closed=rows.map((r,i)=>{
   const end=detail.find(e=>e.round===i+1&&e.event==='SELL');
-  return [i+1,r.first===1?'BUY':'SOL',clock(end.wait_s),clock(r.t),end.round_swaps,r.sw,pct(end.move_pct),money(end.above_target_usd),money(end.peak_net_usd),money(end.giveback_usd),end.peak_to_sale_s.toFixed(2)+'s',money(r.net),'$'+end.balance.toFixed(4)]
+  return [i+1,r.first===1?'BUY':'SOL',clock(end.wait_s),clock(r.t),end.round_swaps,r.sw,pct(end.move_pct),money(end.peak_net_usd),money(end.giveback_usd),end.peak_to_sale_s.toFixed(2)+'s',money(r.net),'$'+end.balance.toFixed(4)]
  });
  const mark=units?units*price-stake:0;
  return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Window report · '+esc(coin)+'</title>'+
@@ -440,9 +440,9 @@ function reportHTML(){
  '<h2>'+rows.length+' / '+roundLimit+' closed · '+clock(total)+' in play</h2>'+summaryLine()+
  '<p>Starting balance $'+startingAmount.toFixed(4)+' · Current $'+(cap+mark).toFixed(4)+' · Fees $'+fees.toFixed(4)+' · '+s.sw+' switches in closed rounds · '+goalText(cap+mark-startingAmount)+'</p>'+
  (position?'<p>Round '+(rows.length+1)+' open · '+(dir===1?'BUY':'SOL')+' · '+switches+' switches · Realized '+money(realized)+' · Open '+money(mark)+'</p>':'')+
- '<section>'+table(['Round','Start','Wait','Ride','Swaps','Switches','Move','Above target','Peak net','Giveback','Peak to sale','Net','Balance'],closed)+'</section>'+
+ '<section>'+table(['Round','Start','Wait','Ride','Swaps','Switches','Move','Peak net','Giveback','Peak to sale','Net','Balance'],closed)+'</section>'+
  voteTable(events,table)+
- '<h2>Trade decisions</h2><p>Swap times are UTC. Multiple swaps can share a clock tick. Ride starts at BUY. Peak net estimates the result at the highest observed price before exit fees. Giveback compares that peak with confirmed sale net. Above target is the extra sale proceeds beyond +0.25%, after the sale fee, already included in net. Peak to sale measures active time since the first observation of that high.</p>'+
+ '<h2>Trade decisions</h2><p>Swap times are UTC. Multiple swaps can share a clock tick. Ride starts at BUY. Peak net estimates the result at the highest observed price before exit fees. Giveback compares that peak with confirmed sale net. Peak to sale measures active time since the first observation of that high.</p>'+
  '<section>'+table(['Round','Swap time','Action','Reason','Buy / sell USD','Speed %/s','Up / down / flat','Count / size','Swap USD','Fill USD','Sale net'],detail.map(e=>[e.round,e.swap_utc.slice(11,19),e.event,e.reason,e.sample_swaps?e.buy_volume_usd.toFixed(2)+' / '+e.sell_volume_usd.toFixed(2):'—',e.sample_swaps?e.velocity_pct_s.toFixed(3):'—',[e.up,e.down,e.flat].join(' / '),e.interval_count+' / '+e.interval_size,fmt(e.quote_usd),e.fill_usd?fmt(e.fill_usd):'—',e.sale_net===''?'—':money(e.sale_net)]))+'</section>'
 }
 function exportReport(csv){
@@ -635,8 +635,7 @@ function confirmedSale(reason,vote,fill){
  const move=(price-entry)/entry,beforeFee=fees,held=units;
  const peakNet=held*high*(1-feeRate())-stake;
  const sale=sell(fill),net=realized+sale;
- const extraUSD=held*Math.max(0,price-entry*1.0025)*(1-feeRate());
- observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:fees-beforeFee,above_target_usd:extraUSD});
+ observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:fees-beforeFee});
  rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;updateCapture();
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
@@ -811,7 +810,7 @@ function drawCandles(g,w,h){
  const visible=bars.slice(-Math.floor(capacity*.91));
  const pitch=plot*.91/Math.max(visible.length,4);
  const X=i=>Math.round(left+plot*.91-(visible.length-i-.5)*pitch);
- const aim=dir<0?high:entry*1.0025;
+ const aim=dir<0?high:0;
  const levels=position?[entry,aim].filter(p=>p>0):[];
  const {range,fills}=chartAnnotations(visible);
  if(range)levels.push(range.low,range.high);
@@ -881,13 +880,13 @@ function graph(id,a,mini){
  c.width=w*k;c.height=h*k;g.scale(k,k);g.font='11px system-ui';
  if(!mini)return drawCandles(g,w,h);
  if(a.length<2){g.fillStyle='#af9cc8';g.fillText('Waiting for pool history…',8,h/2);return}
- let aim=dir<0?high:entry*1.0025,v=[...a];if(!mini&&position)v.push(entry,aim);
+ let aim=dir<0?high:0,v=[...a];if(!mini&&position){v.push(entry);if(aim>0)v.push(aim)}
  let lo=Math.min(...v),hi=Math.max(...v),pad=Math.max(hi*.00001,(hi-lo)*.1);lo-=pad;hi+=pad;
  let right=w-(mini?6:Math.min(w*.38,93)),X=i=>5+(right-5)*i/(a.length-1),Y=p=>6+(h-14)*(hi-p)/(hi-lo);
  function line(p,s,dashed){g.strokeStyle=s;g.lineWidth=1;g.setLineDash(dashed?[4,4]:[]);g.beginPath();g.moveTo(4,Y(p));g.lineTo(right,Y(p));g.stroke();g.setLineDash([])}
  if(!mini){
  for(let i=0;i<5;i++){let p=lo+(hi-lo)*i/4;line(p,'#332943');g.fillStyle='#a999bd';g.fillText(fmt(p),right+6,Y(p)+4)}
- if(position){line(entry,'#f4cb83',true);line(aim,'#63efba',true)}
+ if(position){line(entry,'#f4cb83',true);if(aim>0)line(aim,'#63efba',true)}
  }else line(opening,'#74608e',true);
  let color=mini?(a.at(-1)>=opening?'#63efba':'#ff8099'):'#bb96ff';
  g.lineWidth=1.9;g.strokeStyle=color;g.beginPath();a.forEach((p,i)=>i?g.lineTo(X(i),Y(p)):g.moveTo(X(i),Y(p)));g.stroke();
@@ -929,7 +928,7 @@ function render(){
  put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');put('change',price?pct(delta):'—','big '+col(delta));
  put('stamp',quote?'Latest swap · '+new Date(quote.time).toLocaleTimeString('en-US',{timeZone:zone})+' ET':'Waiting for a timestamped trade');
  put('open',opening?'Detroit open $'+fmt(opening):'Waiting for Detroit day open');
- put('dayMove',price&&opening?pct((price/opening-1)*100):'—',col(price-opening));put('target',position?(dir===1?'Goal $'+fmt(entry*1.0025):'High $'+fmt(high)):'—');
+ put('dayMove',price&&opening?pct((price/opening-1)*100):'—',col(price-opening));put('target',position&&dir<0?'High $'+fmt(high):'');
  put('round',over?'FINISHED':'ROUND '+String(n+1).padStart(2,'0'));
  const chartPhase=watching()&&!pick&&(!position||dir<0)?(chartBars().length?'CAPTURE':'WAIT'):'';
  put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':chartPhase||(active&&!position?'WAIT':watching()&&position&&ok?phase():d?(d===1?'↑ BUY':'↓ SELL'):'—'),'big '+col(d));
@@ -941,12 +940,10 @@ function render(){
  put('clockLabel',beforeRide&&watching()?'Capture · trades':beforeRide?'Window clock · starts at BUY':'Window clock');
  put('clock',beforeRide?(watching()?countBeforeBuy+' / '+captureSize:'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
- $('bar').style.cssText='width:'+Math.min(100,Math.abs(p)*(dir<0?100:40000))+'%;background:'+(p<0?'#ff8099':'#63efba');
- put('percent',position&&dir>0?Math.round(Math.abs(p)*40000)+'% '+(p<0?'away':'complete'):'');
+ $('bar').style.cssText='width:'+Math.min(100,Math.abs(p)*100)+'%;background:'+(p<0?'#ff8099':'#63efba');
  put('stake',units?fmt(units)+' '+coin:'0 '+coin);
 
- put('scale',position&&dir<0?'From high':'0.25%');
- put('goalLabel',dir<0&&position?'Dip from high':'Movement toward goal');
+ put('goalLabel',dir<0&&position?'Dip from high':'Price change from entry');
  put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
  let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
  $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());
@@ -959,7 +956,7 @@ function render(){
  put('ratio',quote?(tape.length/20).toFixed(2):'—');
  put('interval',block?b.n+' / '+b.size:'—');
  put('counts',b.up+' ↑   '+b.down+' ↓   '+b.flat+' flat');
- put('against',block&&!over?'Interval toward goal '+pct(dir*(price-b.start)/entry*100):'Waiting for an interval');
+ put('against',block&&!over?'Interval change '+pct(dir*(price-b.start)/entry*100):'Waiting for an interval');
  put('decision',position&&watching()&&evidence?
   'Last '+evidence.n+' swaps · Buy $'+evidence.buy.toFixed(2)+' · Sell $'+evidence.sell.toFixed(2)+' · '+pct(evidence.speed)+'/s':
   decision||'Each trade counts, including unchanged prices.');
