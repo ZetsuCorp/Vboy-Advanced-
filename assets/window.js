@@ -357,10 +357,10 @@ let cap,rows,active,over,position,elapsed,total,fees,switches,realized,first,ent
 const earningsGoal=0.10;
 const goalText=net=>net>=earningsGoal-1e-12?'Goal reached · '+money(Math.max(0,net-earningsGoal))+' above goal':'$'+(earningsGoal-net).toFixed(4)+' to goal';
 let reviewAt=300,waiting=0,peakAt=0;
-const voteKeys=['goal','distance','downturn','time_complete','velocity_complete'];
-function scoreVotes(goal,far,down,timeComplete,velocityComplete){
- const answers=[goal,far,down,timeComplete,velocityComplete];
- const points=answers.map((yes,i)=>(i<3?yes:!yes)?20:0);
+const voteKeys=['goal','distance','downturn','lkd','velocity'];
+function scoreVotes(goal,far,down,lkd,velocity){
+ const answers=[goal,far,down,lkd,velocity];
+ const points=answers.map((yes,i)=>(i<4?yes:!yes)?20:0);
  const score=points.reduce((sum,x)=>sum+x,0);
  return {answers,points,score,action:score>50?'YES':'NO'}
 }
@@ -394,17 +394,35 @@ function voteFields(v){
 function voteTable(events,table){
  const evaluations=events.filter(e=>e.decision);
  if(!evaluations.length)return '';
- return '<h2>Watcher votes</h2><p>Time and velocity each contribute 20% until '+roundLimit+' game rounds have closed. A score above 50% authorizes BUY in CAPTURE or SELL in RIDE.</p><section>'+
-  table(['Round','Swap UTC','Goal','Distance','Downturn','Time','Velocity','Total','Decision'],
+ return '<h2>Watcher votes</h2><p>LKD is the last non-flat price direction. Velocity compares the latest one- and two-candle declines with the five-candle pace. A score above 50% authorizes BUY in CAPTURE or SELL in RIDE.</p><section>'+
+  table(['Round','Swap UTC','Goal','Distance','Downturn','LKD','Velocity','Total','Decision'],
    evaluations.map(e=>[e.round,e.swap_utc.slice(11,19),...voteKeys.map(k=>e[k+'_answer']+' '+e[k+'_pct']+'%'),e.score_pct+'%',e.decision]))+'</section>'
 }
 
 let rideTrades=0,capturedWindow=null;
+function movementVotes({bars,at}){
+ // Ignore unchanged swaps when finding the last direction and its predecessor.
+ let direction=0,previous=0;
+ for(let i=bars.at(-1).last;i>0;i--){
+  const move=Math.sign(at(i).p-at(i-1).p);
+  if(!move)continue;
+  if(direction){previous=move;break}
+  direction=move
+ }
+ const downturn=previous>0&&direction<0;
+ const lkd=direction>0;
+ // Compare downward movement per candle, without counting upward moves as drops.
+ const drops=bars.map(b=>Math.max(0,b.o-b.c));
+ const total=drops.reduce((sum,d)=>sum+d,0);
+ const one=drops.at(-1),two=one+(drops.at(-2)??0);
+ const tolerance=Number.EPSILON*bars.at(-1).c*bars.length;
+ const velocity=one*bars.length>total+tolerance||two*bars.length>2*total+tolerance;
+ return {downturn,lkd,velocity}
+}
 function evaluateVote(mark,distance,signal){
- const complete=rows.length>=roundLimit;
  const reached=mark>=entry*(1+.25-1e-12);
  const far=distance/entry>=.0025-1e-12;
- return scoreVotes(reached,far,!!signal?.turned,complete,complete)
+ return scoreVotes(reached,far,signal.downturn,signal.lkd,signal.velocity)
 }
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
 function record(event,reason,extra={}){
@@ -637,12 +655,12 @@ function brainSignal(side,mark,distance,signal){
 }
 function buySignal({bars,at}){
  const bar=bars.at(-1);
- const signal=estimate(bar.last,at,-1,low,bar.c);
+ const signal=movementVotes({bars,at});
  return brainSignal('BUY',bar.c,bar.c-low,signal)
 }
-function sellSignal(){
+function sellSignal(data){
  const distance=capturedWindow?price-capturedWindow.low:high-price;
- return brainSignal('SELL',price,distance,evidence)
+ return brainSignal('SELL',price,distance,movementVotes(captureSnapshot(data)))
 }
 // The vote strip and button handler consume the same decision.
 function applySignal(signal){
@@ -681,10 +699,7 @@ function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const recent=sample(last),prior=sample(last-n);
  const acceleration=recent.speed-sample(last-1).speed,step=(recent.travel+prior.travel)/(2*n);
  const back=(mark-edge)*-side;
- const sign=-side,pressure=recent.buy-recent.sell;
- const turned=sign*(mark-at(last-1).p)>0&&back>=step&&sign*pressure>0&&sign*at(last).flow>0&&
-   (sign*recent.speed>0||sign*acceleration>0);
- return {n,turned,step,back,buy:recent.buy,sell:recent.sell,speed:recent.speed,acceleration}
+ return {n,step,back,buy:recent.buy,sell:recent.sell,speed:recent.speed,acceleration}
 }
 function watch(data=chartData()){
  const auto=watching(),review=riding&&elapsed>=reviewAt&&block.n>0,full=block.n>=block.size;
@@ -697,7 +712,7 @@ function watch(data=chartData()){
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
  if(auto&&dir<0&&checkWait(captureSnapshot(data)))return;
  if(auto&&riding&&block.n>0){
-  const signal=sellSignal();
+  const signal=sellSignal(data);
   if(applySignal(signal))return;
   const {vote}=signal;
   observe('Vote','RIDE '+vote.score+'%',voteFields(vote))
