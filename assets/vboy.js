@@ -88,8 +88,7 @@ const broker=(()=>{
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
-  if(!reason||!active||!position||!run||!watching()||busy||pending||checking||
-     !unlocked()||run.session!==vboyWallet.session||run.mint!==mint||
+  if(!reason||!active||!position||!run||!watching()||busy||checking||
      !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
   pressButton(!holding,reason)
@@ -271,7 +270,7 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
    }
   }
-  buySecond=p.buying?Math.floor(Number(item.blockTime)||quote.time/1000):null;
+  buySecond=p.buying?Math.floor(quote.time/1000):null;
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   if(p.buying){lastOverhead=p.overhead;allocation=BigInt(p.inputLamports)}
   allocation+=(p.buying?-changeLamports:changeLamports)-feeLamports;
