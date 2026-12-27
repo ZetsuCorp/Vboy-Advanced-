@@ -4,7 +4,7 @@ const api='https://api.geckoterminal.com/api/v2/networks/solana/',zone='America/
 const simulated=broker.simulated===true;
 const mint=(new URLSearchParams(location.search).get('mint')||'').trim();
 let coin='Token',pool='',leg='',venue='',feedNote='Paste a Solana mint address and press Load.',historyNote='',historyRetry=0;
-let quote=null,opening=0,dateKey='',series=[],daily=[],moves=[],price=0,delta=0,historyBusy=false,historyStamp=0;
+let quote=null,opening=0,dateKey='',series=[],daily=[],moves=[],price=0,historyBusy=false,historyStamp=0;
 // Pace cached swap batches by their original timestamps. The round timer still uses wall time.
 const feedDelay=0,feedNow=()=>Date.now()-feedDelay;
 let queue=[],tail=null,seq=0,lastSuccess=0;
@@ -517,7 +517,6 @@ function quoteInterrupted(error){
 }
 function accept(q){
  const m=Math.sign(q.p-quote.p);
- delta=(q.p/quote.p-1)*100;
  tape.push(q);prune(q.time);quote=q;
  const data=chartData();
  price=data.bars.at(-1).c;
@@ -893,12 +892,16 @@ function graph(id,a,mini){
  let grad=g.createLinearGradient(0,0,0,h);grad.addColorStop(0,color+'44');grad.addColorStop(1,color+'00');g.fillStyle=grad;g.lineTo(right,h);g.lineTo(5,h);g.fill();
  g.fillStyle=color;g.beginPath();g.arc(right,Y(a.at(-1)),3.5,0,Math.PI*2);g.fill()
 }
+function goalMove(){
+ return units>0&&entry>0&&price>0?(price-entry)/entry*100:null
+}
 function displayGoal(holding){
  const bars=chartBars().slice(-5);
  // Match the chart's body color, including the live candle.
  const red=bars.filter(b=>b.c<b.o).length;
  const green=bars.filter(b=>b.c>b.o).length;
- const buy=!holding&&bars.length===5&&red>=3;
+ const current=bars.at(-1);
+ const buy=!holding&&bars.length===5&&red>=3&&current.c<current.o;
  $('goalCounts').textContent=bars.length?red+' red · '+green+' green':'';
  $('goalSignal').textContent=buy?'BUY':'';
  $('goalVoter').className=buy?'lit':''
@@ -925,7 +928,8 @@ function render(){
  const ok=ready(),n=rows.length,d=position?dir:pick||(ok?call():0),ref=dir<0?high:entry,p=position?dir*(price-ref)/ref:0,f=units?units*price-stake:0,e=cap+f-startingAmount;
  put('status',live()?(simulated?'● Live prices · Fake SOL':'● Solana · wallet'):!mint?'Solana':pool?'Solana · Waiting':'Solana · Mint lookup','tag '+(live()?'g':'y'));
  put('balance',invalidAmount?'—':'$'+(cap+f).toFixed(4));put('goalDelta',goalText(e));put('earned',money(e),'big '+col(e));put('rounds',n+' / '+(invalidRounds?'—':roundLimit));put('wins',rows.filter(r=>r.net>0).length+' profitable');put('total',clock(total));
- put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');put('change',price?pct(delta):'—','big '+col(delta));
+ put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');const move=goalMove();
+ put('change',move===null?'—':pct(move),'big '+col(move));
  put('stamp',quote?'Latest swap · '+new Date(quote.time).toLocaleTimeString('en-US',{timeZone:zone})+' ET':'Waiting for a timestamped trade');
  put('open',opening?'Detroit open $'+fmt(opening):'Waiting for Detroit day open');
  put('dayMove',price&&opening?pct((price/opening-1)*100):'—',col(price-opening));put('target',position&&dir<0?'High $'+fmt(high):'');

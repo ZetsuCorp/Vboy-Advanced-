@@ -83,9 +83,10 @@ const broker=(()=>{
    const red=bars.filter(b=>b.c<b.o).length;
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
-   if(delta>1.50+1e-12)reason='Goal · LAST MOVE '+pct(delta);
-   else if(red>=4)reason='Goal · four or more red';
-   else if(green>=4)reason='Goal · four or more green';
+   const current=bars.at(-1),move=goalMove();
+   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
+   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
+   else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
