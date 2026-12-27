@@ -403,14 +403,13 @@ function movementVotes(bars){
  // Match the chart: red below open, green otherwise.
  const current=bars.at(-1);
  const lkd=current.c>=current.o;
- // Count the trailing red candles and measure the drop from the decline's peak.
- let redCount=0,peak=current.h;
- for(let i=bars.length-1;i>=0&&bars[i].c<bars[i].o;i--){
-  redCount++;
-  peak=Math.max(peak,bars[i].h)
- }
- const downturn=(peak>0&&current.c<=peak*0.75)||redCount>=5;
- return {downturn,lkd}
+ // Count candle bodies, not individual swaps. A flat candle votes neither way.
+ const red=bars.filter(b=>b.c<b.o).length;
+ const green=bars.filter(b=>b.c>b.o).length;
+ const rising=green>=3,falling=red>=3;
+ // A green interruption breaks a red streak, but never changes the entry basis.
+ const downturn=(entry>0&&current.c<=entry*0.75)||red>=5;
+ return {downturn,lkd,rising,falling}
 }
 function acceleratedDecline(bars){
  // Compare downward movement per candle, without counting upward moves as drops.
@@ -652,17 +651,16 @@ function brainSignal(side,vote){
 // Checklist order: Goal, Distance, Downturn, LKD, Velocity. Null is inactive.
 function buySignal({bars}){
  const current=bars.at(-1);
- const {downturn,lkd}=movementVotes(bars);
- const rising=current.c>current.o;
+ const {downturn,lkd,rising}=movementVotes(bars);
  const offLow=low>0&&(current.c-low)/low>=.0025-1e-12;
  return brainSignal('BUY',scoreVotes([rising,offLow,!downturn,lkd,null]))
 }
 function sellSignal(data){
  const {bars}=captureSnapshot(data);
- const {downturn,lkd}=movementVotes(bars);
+ const {downturn,lkd,falling}=movementVotes(bars);
  const moved=entry>0&&Math.abs(price-entry)/entry>=.0025-1e-12;
  const velocity=downturn?acceleratedDecline(bars):null;
- return brainSignal('SELL',scoreVotes([null,moved,downturn,!lkd,velocity]))
+ return brainSignal('SELL',scoreVotes([falling,moved,downturn,!lkd,velocity]))
 }
 // The vote strip and button handler consume the same decision.
 function applySignal(signal){
