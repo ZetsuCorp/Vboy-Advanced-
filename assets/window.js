@@ -302,10 +302,10 @@ function voteTable(events,table){
 }
 
 let rideTrades=0,capturedWindow=null;
-function evaluateVote(mark,peak,signal){
+function evaluateVote(mark,distance,signal){
  const complete=rows.length>=roundLimit;
  const reached=mark>=entry*(1+.25-1e-12);
- const far=(peak-mark)/entry>=.0025-1e-12;
+ const far=distance/entry>=.0025-1e-12;
  return scoreVotes(reached,far,!!signal?.turned,complete,complete)
 }
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
@@ -531,13 +531,15 @@ function checkWait(snapshot){
  if(bars.length!==5)return;
  return evaluateCapture({bars,at},'Last five chart candles')
 }
-function captureSignal({bars,at}){
+function captureSignal({bars,at},side=1){
  // Use only information through each candle close.
- let peak=-Infinity,downturns=0,latest;
+ let peak=-Infinity,floor=Infinity,downturns=0,latest;
  function rideVote(bar){
   peak=Math.max(peak,bar.h);
-  const signal=estimate(bar.last,at,1,peak,bar.c);
-  const vote=evaluateVote(bar.c,peak,signal);
+  floor=Math.min(floor,bar.l);
+  const edge=side<0?floor:peak;
+  const signal=estimate(bar.last,at,side,edge,bar.c);
+  const vote=evaluateVote(bar.c,side*(edge-bar.c),signal);
   latest=vote;
   if(vote.answers[2])downturns++;
   return vote.action==='RIDE'?1:0
@@ -552,7 +554,7 @@ function evaluateCapture(snapshot,reason){
  capturing=true;
  low=Math.min(...bars.map(b=>b.l));
  observe('Capture',reason);
- const {direction,totalRide,peak,latest}=captureSignal(snapshot);
+ const {direction,totalRide,peak,latest}=captureSignal(snapshot,-1);
  displayedVote={vote:latest,side:'BUY',yes:totalRide>=3,detail:totalRide+'/5'};
  decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
  capturing=false;
@@ -594,7 +596,8 @@ function watch(data=chartData()){
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
  if(auto&&dir<0&&checkWait())return;
  if(auto&&riding&&block.n>0){
-  const vote=evaluateVote(price,high,evidence);
+  const distance=capturedWindow?price-capturedWindow.low:high-price;
+  const vote=evaluateVote(price,distance,evidence);
   const snapshot=captureSnapshot(data);
   const dip=capturedWindow&&data.bars.at(-1).l<capturedWindow.low;
   const drop=snapshot.bars.length===5&&captureSignal(snapshot).drop;
