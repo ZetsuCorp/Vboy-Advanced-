@@ -257,7 +257,6 @@ let units=0,paid=0;
 let cap,rows,active,over,position,elapsed,total,fees,switches,realized,first,entry,stake,dir,why,note,pick,paused;
 // Observations only. No report action changes play or the swap queue.
 const earningsGoal=0.10;
-const movementGoal=25/100;
 const goalText=net=>net>=earningsGoal-1e-12?'Goal reached · '+money(Math.max(0,net-earningsGoal))+' above goal':'$'+(earningsGoal-net).toFixed(4)+' to goal';
 let reviewAt=300,waiting=0,peakAt=0;
 const voteKeys=['goal','distance','downturn','time_complete','velocity_complete'];
@@ -305,8 +304,8 @@ function voteTable(events,table){
 let rideTrades=0,capturedWindow=null;
 function evaluateVote(mark,peak,signal){
  const complete=rows.length>=roundLimit;
- const reached=mark>=entry*(1+movementGoal-1e-12);
- const far=(peak-mark)/entry>=movementGoal-1e-12;
+ const reached=mark>=entry*(1+.0025-1e-12);
+ const far=(peak-mark)/entry>=.0025-1e-12;
  return scoreVotes(reached,far,!!signal?.turned,complete,complete)
 }
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
@@ -375,7 +374,7 @@ function reportHTML(){
  (position?'<p>Round '+(rows.length+1)+' open · '+(dir===1?'BUY':'SOL')+' · '+switches+' switches · Realized '+money(realized)+' · Open '+money(mark)+'</p>':'')+
  '<section>'+table(['Round','Start','Wait','Ride','Swaps','Switches','Move','Above target','Peak net','Giveback','Peak to sale','Net','Balance'],closed)+'</section>'+
  voteTable(events,table)+
- '<h2>Trade decisions</h2><p>Swap times are UTC. Multiple swaps can share a clock tick. Ride starts at BUY. Peak net estimates the result at the highest observed price before exit fees. Giveback compares that peak with confirmed sale net. Above target is the extra sale proceeds beyond +25%, after the sale fee, already included in net. Peak to sale measures active time since the first observation of that high.</p>'+
+ '<h2>Trade decisions</h2><p>Swap times are UTC. Multiple swaps can share a clock tick. Ride starts at BUY. Peak net estimates the result at the highest observed price before exit fees. Giveback compares that peak with confirmed sale net. Above target is the extra sale proceeds beyond +0.25%, after the sale fee, already included in net. Peak to sale measures active time since the first observation of that high.</p>'+
  '<section>'+table(['Round','Swap time','Action','Reason','Buy / sell USD','Speed %/s','Up / down / flat','Count / size','Swap USD','Fill USD','Sale net'],detail.map(e=>[e.round,e.swap_utc.slice(11,19),e.event,e.reason,e.sample_swaps?e.buy_volume_usd.toFixed(2)+' / '+e.sell_volume_usd.toFixed(2):'—',e.sample_swaps?e.velocity_pct_s.toFixed(3):'—',[e.up,e.down,e.flat].join(' / '),e.interval_count+' / '+e.interval_size,fmt(e.quote_usd),e.fill_usd?fmt(e.fill_usd):'—',e.sale_net===''?'—':money(e.sale_net)]))+'</section>'
 }
 function exportReport(csv){
@@ -620,7 +619,7 @@ function confirmedSale(reason,vote,fill){
  const move=(price-entry)/entry,beforeFee=fees,held=units;
  const peakNet=held*high*(1-feeRate())-stake;
  const sale=sell(fill),net=realized+sale;
- const extraUSD=held*Math.max(0,price-entry*(1+movementGoal))*(1-feeRate());
+ const extraUSD=held*Math.max(0,price-entry*1.0025)*(1-feeRate());
  observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:fees-beforeFee,above_target_usd:extraUSD});
  rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;capturedWindow=null;price=mark;
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
@@ -801,7 +800,7 @@ function drawCandles(g,w,h){
  const visible=bars.slice(-Math.floor(capacity*.91));
  const pitch=plot*.91/Math.max(visible.length,4);
  const X=i=>Math.round(left+plot*.91-(visible.length-i-.5)*pitch);
- const aim=dir<0?high:entry*(1+movementGoal);
+ const aim=dir<0?high:entry*1.0025;
  const levels=position?[entry,aim].filter(p=>p>0):[];
  const {range,fills}=chartAnnotations(visible);
  if(range)levels.push(range.low,range.high);
@@ -871,7 +870,7 @@ function graph(id,a,mini){
  c.width=w*k;c.height=h*k;g.scale(k,k);g.font='11px system-ui';
  if(!mini)return drawCandles(g,w,h);
  if(a.length<2){g.fillStyle='#af9cc8';g.fillText('Waiting for pool history…',8,h/2);return}
- let aim=dir<0?high:entry*(1+movementGoal),v=[...a];if(!mini&&position)v.push(entry,aim);
+ let aim=dir<0?high:entry*1.0025,v=[...a];if(!mini&&position)v.push(entry,aim);
  let lo=Math.min(...v),hi=Math.max(...v),pad=Math.max(hi*.00001,(hi-lo)*.1);lo-=pad;hi+=pad;
  let right=w-(mini?6:Math.min(w*.38,93)),X=i=>5+(right-5)*i/(a.length-1),Y=p=>6+(h-14)*(hi-p)/(hi-lo);
  function line(p,s,dashed){g.strokeStyle=s;g.lineWidth=1;g.setLineDash(dashed?[4,4]:[]);g.beginPath();g.moveTo(4,Y(p));g.lineTo(right,Y(p));g.stroke();g.setLineDash([])}
@@ -900,7 +899,7 @@ function render(){
  put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');put('change',price?pct(delta):'—','big '+col(delta));
  put('stamp',quote?'Latest swap · '+new Date(quote.time).toLocaleTimeString('en-US',{timeZone:zone})+' ET':'Waiting for a timestamped trade');
  put('open',opening?'Detroit open $'+fmt(opening):'Waiting for Detroit day open');
- put('dayMove',price&&opening?pct((price/opening-1)*100):'—',col(price-opening));put('target',position?(dir===1?'Goal $'+fmt(entry*(1+movementGoal)):'High $'+fmt(high)):'—');
+ put('dayMove',price&&opening?pct((price/opening-1)*100):'—',col(price-opening));put('target',position?(dir===1?'Goal $'+fmt(entry*1.0025):'High $'+fmt(high)):'—');
  put('round',over?'FINISHED':'ROUND '+String(n+1).padStart(2,'0'));
  const chartPhase=watching()&&!pick&&(!position||dir<0)?(chartBars().length?'CAPTURE':'WAIT'):'';
  put('side',over?'COMPLETE':recovering?'FEED GAP':paused?'PAUSED':chartPhase||(active&&!position?'WAIT':watching()&&position&&ok?phase():d?(d===1?'↑ BUY':'↓ SELL'):'—'),'big '+col(d));
@@ -912,11 +911,11 @@ function render(){
  put('clockLabel',beforeRide&&watching()?'Capture · chart candles':beforeRide?'Window clock · starts at BUY':'Window clock');
  put('clock',beforeRide?(watching()?countBeforeBuy+' / 5':'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
- $('bar').style.cssText='width:'+Math.min(100,Math.abs(p)*(dir<0?100:100/movementGoal))+'%;background:'+(p<0?'#ff8099':'#63efba');
- put('percent',position&&dir>0?Math.round(Math.abs(p)*100/movementGoal)+'% '+(p<0?'away':'complete'):'');
+ $('bar').style.cssText='width:'+Math.min(100,Math.abs(p)*(dir<0?100:40000))+'%;background:'+(p<0?'#ff8099':'#63efba');
+ put('percent',position&&dir>0?Math.round(Math.abs(p)*40000)+'% '+(p<0?'away':'complete'):'');
  put('stake',units?fmt(units)+' '+coin:'0 '+coin);
 
- put('scale',position&&dir<0?'From high':'25%');
+ put('scale',position&&dir<0?'From high':'0.25%');
  put('goalLabel',dir<0&&position?'Dip from high':'Movement toward goal');
  put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
  let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
