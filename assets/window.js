@@ -302,10 +302,10 @@ function voteTable(events,table){
 }
 
 let rideTrades=0,capturedWindow=null;
-function evaluateVote(mark,peak,signal){
+function evaluateVote(mark,distance,signal){
  const complete=rows.length>=roundLimit;
  const reached=mark>=entry*(1+.25-1e-12);
- const far=(peak-mark)/entry>=.0025-1e-12;
+ const far=distance/entry>=.0025-1e-12;
  return scoreVotes(reached,far,!!signal?.turned,complete,complete)
 }
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
@@ -537,7 +537,7 @@ function captureSignal({bars,at}){
  function rideVote(bar){
   peak=Math.max(peak,bar.h);
   const signal=estimate(bar.last,at,1,peak,bar.c);
-  const vote=evaluateVote(bar.c,peak,signal);
+  const vote=evaluateVote(bar.c,peak-bar.c,signal);
   latest=vote;
   if(vote.answers[2])downturns++;
   return vote.action==='RIDE'?1:0
@@ -553,10 +553,11 @@ function evaluateCapture(snapshot,reason){
  low=Math.min(...bars.map(b=>b.l));
  observe('Capture',reason);
  const {direction,totalRide,peak,latest}=captureSignal(snapshot);
- displayedVote={vote:latest,side:'BUY',yes:totalRide>=3,detail:totalRide+'/5'};
- decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
+ const buyVotes=bars.length-totalRide;
+ displayedVote={vote:latest,side:'BUY',yes:buyVotes>=3,detail:buyVotes+'/5'};
+ decision='CAPTURE · '+direction+' after 3 · '+buyVotes+'/5 BUY';
  capturing=false;
- if(totalRide<3){observe('Hold',decision+' · WAIT');return false}
+ if(buyVotes<3){observe('Hold',decision+' · WAIT');return false}
  // Copy the winning window. The chart continues updating its newest candle.
  capturedWindow={bars:bars.map(bar=>({...bar})),low,high:peak};
  enterRide(decision);
@@ -594,7 +595,8 @@ function watch(data=chartData()){
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
  if(auto&&dir<0&&checkWait())return;
  if(auto&&riding&&block.n>0){
-  const vote=evaluateVote(price,high,evidence);
+  const distance=capturedWindow?price-capturedWindow.low:high-price;
+  const vote=evaluateVote(price,distance,evidence);
   const snapshot=captureSnapshot(data);
   const dip=capturedWindow&&data.bars.at(-1).l<capturedWindow.low;
   const drop=snapshot.bars.length===5&&captureSignal(snapshot).drop;
