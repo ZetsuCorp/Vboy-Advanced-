@@ -402,9 +402,15 @@ function voteTable(events,table){
 let rideTrades=0,capturedWindow=null;
 function movementVotes({bars}){
  // Match the chart: red below open, green otherwise.
- const current=bars.at(-1),previous=bars.at(-2);
+ const current=bars.at(-1);
  const lkd=current.c>=current.o;
- const downturn=!!previous&&previous.c>=previous.o&&current.c<current.o;
+ // Count the trailing red candles and measure the drop from the decline's peak.
+ let redCount=0,peak=current.h;
+ for(let i=bars.length-1;i>=0&&bars[i].c<bars[i].o;i--){
+  redCount++;
+  peak=Math.max(peak,bars[i].h)
+ }
+ const downturn=(peak>0&&current.c<=peak*0.75)||redCount>=5;
  // Compare downward movement per candle, without counting upward moves as drops.
  const drops=bars.map(b=>Math.max(0,b.o-b.c));
  const total=drops.reduce((sum,d)=>sum+d,0);
