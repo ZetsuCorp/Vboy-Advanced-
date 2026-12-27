@@ -100,6 +100,7 @@ function drain(){
   else {quote=q;price=q.p;series=[price];tape.push(q)}
  }
  prune(now);
+ selectLoadWindow();
  if(active&&!position&&!over)startObservedRound();
 }
 async function fetchSwaps(address){
@@ -358,30 +359,6 @@ const earningsGoal=0.10;
 const goalText=net=>net>=earningsGoal-1e-12?'Goal reached · '+money(Math.max(0,net-earningsGoal))+' above goal':'$'+(earningsGoal-net).toFixed(4)+' to goal';
 let reviewAt=300,waiting=0,peakAt=0;
 const voteKeys=['goal','distance','downturn','lkd','velocity'];
-function scoreVotes(answers){
- const points=answers.map(yes=>yes===true?20:0);
- const score=points.reduce((sum,x)=>sum+x,0);
- return {answers,points,score,action:score>50?'YES':'NO'}
-}
-let displayedVote=null;
-function displayVotes(){
- const cells=$('voteStrip').children;
- const current=watching()?displayedVote:null;
- const vote=current?.vote;
- for(let i=0;i<5;i++){
-  const cell=cells[i],points=vote?.points[i],enabled=vote?.answers[i]!=null;
-  cell.className=points?'lit':'';
-  cell.children[1].textContent=enabled?(vote.answers[i]?'YES':'NO'):'—';
-  cell.children[2].textContent=enabled?(points?'+20%':'0%'):'—'
- }
- cells[5].children[1].textContent=vote?vote.score+'%':'—';
- cells[5].children[2].textContent='/ 100%';
- const final=cells[6];
- final.className=current?(current.yes?'lit':'negative'):'';
- final.children[0].textContent=current?.side||(riding?'SELL':'BUY');
- final.children[1].textContent=current?(current.yes?'YES':'NO'):'—';
- final.children[2].textContent=current?.detail||'—'
-}
 function voteFields(v){
  const fields={};
  voteKeys.forEach((key,i)=>{
@@ -399,26 +376,6 @@ function voteTable(events,table){
 }
 
 let rideTrades=0,capturedWindow=null;
-function movementVotes(bars){
- // Match the chart: red below open, green otherwise.
- const current=bars.at(-1);
- const lkd=current.c>=current.o;
- // Count candle bodies, not individual swaps. A flat candle votes neither way.
- const red=bars.filter(b=>b.c<b.o).length;
- const green=bars.filter(b=>b.c>b.o).length;
- const rising=green>=3,falling=red>=3;
- // A green interruption breaks a red streak, but never changes the entry basis.
- const downturn=(entry>0&&current.c<=entry*0.75)||red>=5;
- return {downturn,lkd,rising,falling}
-}
-function acceleratedDecline(bars){
- // Compare downward movement per candle, without counting upward moves as drops.
- const drops=bars.map(b=>Math.max(0,b.o-b.c));
- const total=drops.reduce((sum,d)=>sum+d,0);
- const one=drops.at(-1),two=one+(drops.at(-2)??0);
- const tolerance=Number.EPSILON*bars.at(-1).c*bars.length;
- return one*bars.length>total+tolerance||two*bars.length>2*total+tolerance
-}
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
 function record(event,reason,extra={}){
  const b=block||{},mark=units?units*price-stake:0;
@@ -499,7 +456,8 @@ $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
 function reset(){
  chartFills.length=0;
- displayedVote=null;
+ capturedWindow=null;
+ selectLoadWindow();
  broker.clearAllocation();
  recovering=false;
  dir=0;startLeg();
@@ -629,59 +587,22 @@ let high=0,low=0,capturing=false,riding=false,evidence=null;
 const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
- displayedVote=null;
  rideTrades=0;
- if(dir!==1)capturedWindow=null;
  low=price;high=dir<0&&watching()?chartData().highBar.h:price;capturing=false;riding=dir===1;evidence=null
 }
 function captureSnapshot({bars}=chartData()){
  return {bars:bars.slice(-5)}
 }
-function checkWait(snapshot){
- if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return;
- const {bars}=snapshot||captureSnapshot();
- if(!bars.length)return;
- return evaluateCapture({bars},'Chart window')
-}
-function brainSignal(side,vote){
- const yes=vote.action==='YES';
- const detail=side==='BUY'?'CAPTURE':'RIDE';
- return {side,yes,vote,detail,reason:detail+' · '+vote.action+' '+vote.score+'%'}
-}
-// Checklist order: Goal, Distance, Downturn, LKD, Velocity. Null is inactive.
-function buySignal({bars}){
- const current=bars.at(-1);
- const {downturn,lkd,rising}=movementVotes(bars);
- const offLow=low>0&&(current.c-low)/low>=.0025-1e-12;
- return brainSignal('BUY',scoreVotes([rising,offLow,!downturn,lkd,null]))
-}
-function sellSignal(data){
- const {bars}=captureSnapshot(data);
- const {downturn,lkd,falling}=movementVotes(bars);
- const moved=entry>0&&Math.abs(price-entry)/entry>=.0025-1e-12;
- const velocity=downturn?acceleratedDecline(bars):null;
- return brainSignal('SELL',scoreVotes([falling,moved,downturn,!lkd,velocity]))
-}
-// The vote strip and button handler consume the same decision.
-function applySignal(signal){
- displayedVote=signal;
- if(!signal.yes)return false;
- const {side,reason,vote}=signal;
- if(side==='BUY')enterRide(reason,vote);
- else if(side==='SELL')finishSale(reason,vote);
- return true
-}
-function evaluateCapture(snapshot,reason){
- const {bars}=snapshot;
- capturing=true;
- low=Math.min(...bars.map(b=>b.l));
- observe('Capture',reason);
- const signal=buySignal(snapshot);
- decision=signal.reason;
- capturing=false;
- if(signal.yes)capturedWindow={bars:bars.map(bar=>({...bar})),low,high:Math.max(...bars.map(b=>b.h))};
- if(applySignal(signal))return true;
- observe('Hold',decision,voteFields(signal.vote));return false
+// Select once after the initial swap batch, before Play or any round.
+function selectLoadWindow(){
+ if(!pool||capturedWindow)return;
+ const {bars}=captureSnapshot();
+ if(bars.length<5)return;
+ capturedWindow={
+  bars:bars.map(bar=>({...bar})),
+  low:Math.min(...bars.map(b=>b.l)),
+  high:Math.max(...bars.map(b=>b.h))
+ }
 }
 function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const n=Math.min(block.size,Math.floor(last/2));
@@ -710,20 +631,9 @@ function watch(data=chartData()){
  if((dir<0&&!capturing)||price<low)low=price;
  // Use the chart's rolling swaps for velocity and flow, excluding older candles.
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
- if(auto&&dir<0&&checkWait(captureSnapshot(data)))return;
- if(auto&&riding&&block.n>0){
-  const signal=sellSignal(data);
-  if(applySignal(signal))return;
-  const {vote}=signal;
-  observe('Vote','RIDE '+vote.score+'%',voteFields(vote))
- }
  if(!full&&!review)return;
  decision=(review?'5 min review · ':'Interval · ')+phase();
  observe('Hold',(review?'5 min · ':'')+(auto?phase()+' · waiting':'Watcher off'));setBlock()
-}
-function finishSale(reason,vote=null){
- if(!active||!units||!freshTrade())return;
- broker.pressButton(false,reason,vote)
 }
 function confirmedSale(reason,vote,fill){
  const mark=price;price=fill.proceeds/units;high=Math.max(high,price);
@@ -732,22 +642,16 @@ function confirmedSale(reason,vote,fill){
  const sale=sell(fill),net=realized+sale;
  const extraUSD=held*Math.max(0,price-entry*1.0025)*(1-feeRate());
  observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:fees-beforeFee,above_target_usd:extraUSD});
- rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;capturedWindow=null;price=mark;
+ rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
-// Evaluate one current decision from the chart, never replay old swaps as orders.
 function startObservedRound(){
  if(!active||position||!ready()||over)return;
  price=watching()?chartBars().at(-1).c:quote.p;gameId=quote.id;
  if(watching())pick=0;
  begin();
- if(watching()){
-  const snapshot=captureSnapshot(),{bars}=snapshot;
-  low=Math.min(...bars.map(b=>b.l));
-  checkWait(snapshot)
- }
 }
 $('play').onclick=()=>{
  if(broker.busy)return;
@@ -1003,7 +907,6 @@ function displayTurn(){
 }
 function render(){
  displayTurn();
- displayVotes();
  amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;
  $('extend').disabled=over||!validRounds(roundLimit+20);
