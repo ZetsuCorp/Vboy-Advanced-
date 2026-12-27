@@ -81,10 +81,11 @@ const broker=(()=>{
   if(holding){
    const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
    const red=bars.filter(b=>b.c<b.o).length;
-   put('goalCounts',red+' red · '+(bars.length-red)+' green');
+   const green=bars.filter(b=>b.c>b.o).length;
+   put('goalCounts',red+' red · '+green+' green');
    if(delta>1.50+1e-12)reason='Goal · LAST MOVE '+pct(delta);
    else if(red>=4)reason='Goal · four or more red';
-   else if(bars.length-red>=4)reason='Goal · four or more green';
+   else if(green>=4)reason='Goal · four or more green';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
