@@ -537,7 +537,7 @@ const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
 // Shared by the simulator and wallet. A quiet market does not invalidate the chart.
 const freshTrade=()=>!!quote&&quote.time<=feedNow();
 const dayOpenReady=()=>opening>0&&dateKey===dayKey(feedNow());
-const ready=()=>!!quote&&(watching()?position||chartBars().length>0:tape.length>0&&dayOpenReady());
+const ready=()=>!!quote&&(watching()?position||chartBars().length>=5:tape.length>0&&dayOpenReady());
 function setBlock(){
  prune(feedNow());
  blockVolume=tape.length;
@@ -612,51 +612,22 @@ function stopGame(){
  active=position=false;over=true;note=(rows.length===roundLimit?'Window complete':'Balance exhausted')+' · '+rows.filter(r=>r.net>0).length+' profitable rounds · '+rows.reduce((a,r)=>a+r.sw,0)+' switches · '+clock(total)+' · '+money(cap-startingAmount)+' · '+goalText(cap-startingAmount)
 }
 // Only the paced tape is visible here. The provider queue contains later swaps.
-let reboundAfter=null;
 let high=0,low=0,capturing=false,riding=false,evidence=null;
 const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
- rideTrades=0;reboundAfter=null;
+ rideTrades=0;
  if(dir!==1)capturedWindow=null;
  low=price;high=dir<0&&watching()?chartData().highBar.h:price;capturing=false;riding=dir===1;evidence=null
 }
 function captureSnapshot({bars,swaps}=chartData()){
  return {bars:bars.slice(-5),at:i=>swaps[i]}
 }
-function waitForRebound(bar,reason){
- capturing=true;
- reboundAfter=bar.t;
- low=bar.l;
- displayedVote={side:'BUY',yes:false,detail:'Rebound'};
- decision=reason;
- observe('Capture',reason)
-}
-function checkWait(data=chartData()){
- if(!active||!position||dir>=0||!watching()||broker.busy)return;
- const snapshot=captureSnapshot(data),{bars}=snapshot;
- const bar=bars.at(-1);
- if(!bar)return;
- // A red break of the preceding window low starts CAPTURE immediately.
- const previous=data.bars.slice(-6,-1);
- const floor=previous.length?Math.min(...previous.map(b=>b.l)):bar.o;
- if(reboundAfter===null&&bar.c<bar.o&&bar.c<floor){
-  waitForRebound(bar,'Red candle below window low');
-  return true
- }
- if(reboundAfter!==null){
-  low=Math.min(low,bar.l);
-  // Multiple swaps share a candle. Never re-enter on the sale or falling candle.
-  if(bar.c<bar.o)reboundAfter=Math.max(reboundAfter,bar.t);
-  const prior=data.swaps[bar.last-1];
-  if(bar.t<=reboundAfter||bar.c<=bar.o||!prior||bar.c<=prior.p)return true;
-  if(queue.length&&queue[0].time<=feedNow())return true;
-  capturedWindow={bars:bars.map(b=>({...b})),low,high:Math.max(...bars.map(b=>b.h))};
-  decision='Rebound confirmed';
-  return applySignal({side:'BUY',yes:true,vote:null,detail:'Rebound',reason:decision})
- }
- if(bars.length<5)return;
- return evaluateCapture(snapshot,'Last five chart candles')
+function checkWait(snapshot){
+ if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return;
+ const {bars,at}=snapshot||captureSnapshot();
+ if(bars.length!==5)return;
+ return evaluateCapture({bars,at},'Last five chart candles')
 }
 function captureSignal({bars,at},side=1,afterId=null){
  // Use only information through each candle close.
@@ -708,9 +679,10 @@ function evaluateCapture(snapshot,reason){
  observe('Capture',reason);
  const signal=buySignal(snapshot);
  decision=signal.reason;
+ capturing=false;
  if(signal.yes)capturedWindow={bars:bars.map(bar=>({...bar})),low,high:signal.peak};
  if(applySignal(signal))return true;
- observe('Hold',decision+' · CAPTURE');return false
+ observe('Hold',decision+' · WAIT');return false
 }
 function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const n=Math.min(block.size,Math.floor(last/2));
@@ -742,7 +714,7 @@ function watch(data=chartData()){
  if((dir<0&&!capturing)||price<low)low=price;
  // Use the chart's rolling swaps for velocity and flow, excluding older candles.
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
- if(auto&&dir<0&&checkWait(data))return;
+ if(auto&&dir<0&&checkWait())return;
  if(auto&&riding&&block.n>0){
   const signal=sellSignal(data);
   if(applySignal(signal))return;
@@ -767,9 +739,7 @@ function confirmedSale(reason,vote,fill){
  rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;capturedWindow=null;price=mark;
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
- begin();
- if(watching()&&dir<0)waitForRebound(chartBars().at(-1),'Sale confirmed');
- note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
+ begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 // Evaluate one current decision from the chart, never replay old swaps as orders.
 function startObservedRound(){
@@ -778,10 +748,9 @@ function startObservedRound(){
  if(watching())pick=0;
  begin();
  if(watching()){
-  capturing=true;
-  const data=chartData();
-  if(data.bars.length<5)observe('Capture','Play');
-  checkWait(data)
+  const snapshot=captureSnapshot(),{bars}=snapshot;
+  low=Math.min(...bars.map(b=>b.l));
+  checkWait(snapshot) ?? evaluateCapture(snapshot,'Last five chart candles')
  }
 }
 $('play').onclick=()=>{
@@ -1053,7 +1022,7 @@ function render(){
   active&&!position?feedStatus():position&&watching()?'RIDE · Peak $'+fmt(high):
   position?why:pick?'Manual opening choice':ok?'Choose BUY manually':feedStatus());
  const beforeRide=!over&&!units&&!riding;
- const countBeforeBuy=Math.min(5,chartBars().length);
+ const countBeforeBuy=position?5:Math.min(5,chartBars().length);
  put('clockLabel',beforeRide&&watching()?'Capture · chart candles':beforeRide?'Window clock · starts at BUY':'Window clock');
  put('clock',beforeRide?(watching()?countBeforeBuy+' / 5':'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
