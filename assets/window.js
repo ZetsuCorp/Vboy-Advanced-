@@ -399,7 +399,7 @@ function voteTable(events,table){
    evaluations.map(e=>[e.round,e.swap_utc.slice(11,19),...voteKeys.map(k=>e[k+'_answer']+' '+e[k+'_pct']+'%'),e.score_pct+'%',e.decision]))+'</section>'
 }
 
-let rideTrades=0,capturedWindow=null;
+let rideTrades=0,capturedWindow=null,rideStartId=0;
 function evaluateVote(mark,distance,signal){
  const complete=rows.length>=roundLimit;
  const reached=mark>=entry*(1+.25-1e-12);
@@ -601,7 +601,7 @@ function confirmedBuy(reason,fill){
  const mark=price;price=fill.tradePrice;
  const before=fees,signal=evidence,dipLow=capturedWindow?.low??low,dipHigh=capturedWindow?.high??high;
  dir=1;entry=price;elapsed=peakAt=0;reviewAt=300;
- buy(fill);switches++;startLeg();why='Riding '+coin+' from purchase.';
+ buy(fill);rideStartId=quote.id;switches++;startLeg();why='Riding '+coin+' from purchase.';
  evidence=signal;
  observe('BUY',reason,{signature:fill.signature,fill_usd:price,fee_paid:fees-before,capture_low_usd:dipLow,capture_high_usd:dipHigh});
  evidence=null;decision=reason;setBlock();note='BUY at $'+fmt(price)+' · RIDE';price=mark
@@ -629,7 +629,7 @@ function checkWait(snapshot){
  if(bars.length!==5)return;
  return evaluateCapture({bars,at},'Last five chart candles')
 }
-function captureSignal({bars,at},side=1){
+function captureSignal({bars,at},side=1,afterId=null){
  // Use only information through each candle close.
  let peak=-Infinity,floor=Infinity,downturns=0,latest;
  function rideVote(bar){
@@ -639,7 +639,8 @@ function captureSignal({bars,at},side=1){
   const signal=estimate(bar.last,at,side,edge,bar.c);
   const vote=evaluateVote(bar.c,side*(edge-bar.c),signal);
   latest=vote;
-  if(vote.answers[2])downturns++;
+  // CAPTURE's falling candles must not trigger a new position's drop exit.
+  if(vote.answers[2]&&(afterId===null||at(bar.last).id>afterId))downturns++;
   return vote.action==='RIDE'?1:0
  }
  const firstThree=rideVote(bars[0])+rideVote(bars[1])+rideVote(bars[2]);
@@ -653,10 +654,13 @@ function evaluateCapture(snapshot,reason){
  low=Math.min(...bars.map(b=>b.l));
  observe('Capture',reason);
  const {direction,totalRide,peak,latest}=captureSignal(snapshot,-1);
- displayedVote={vote:latest,side:'BUY',yes:totalRide>=3,detail:totalRide+'/5'};
+ // The five votes authorize entry only at the current window's bottom.
+ const atLow=price===low&&low<peak;
+ const buyNow=totalRide>=3&&atLow;
+ displayedVote={vote:latest,side:'BUY',yes:buyNow,detail:totalRide+'/5'};
  decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
  capturing=false;
- if(totalRide<3){observe('Hold',decision+' · WAIT');return false}
+ if(!buyNow){observe('Hold',decision+' · WAIT');return false}
  // Copy the winning window. The chart continues updating its newest candle.
  capturedWindow={bars:bars.map(bar=>({...bar})),low,high:peak};
  enterRide(decision);
@@ -698,9 +702,11 @@ function watch(data=chartData()){
   const vote=evaluateVote(price,distance,evidence);
   const snapshot=captureSnapshot(data);
   const dip=capturedWindow&&data.bars.at(-1).l<capturedWindow.low;
-  const drop=snapshot.bars.length===5&&captureSignal(snapshot).drop;
+  const drop=snapshot.bars.length===5&&captureSignal(snapshot,1,rideStartId).drop;
+  // Only voted sales wait for the top. Preserve both immediate downside exits.
+  const atHigh=!capturedWindow||price>=capturedWindow.high;
   const reason=dip?'Dip below CAPTURE low':drop?'Five-candle drop':
-   vote.action==='RESET'?'SELL vote '+vote.score+'%':'';
+   atHigh&&vote.action==='RESET'?'SELL vote '+vote.score+'%':'';
   displayedVote={vote,side:'SELL',yes:!!reason,detail:dip?'Dip':drop?'Drop':reason?'SELL':'RIDE'};
   if(reason){
    finishSale(reason,{...vote,action:'SELL'});return
