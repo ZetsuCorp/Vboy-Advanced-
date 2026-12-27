@@ -53,7 +53,7 @@ function ingest(data,stream=false){
 
  lastSuccess=Date.now();feedNote='';
  if(!tail||newest.time>=tail.time)tail=newest;
- // Preserve the last five chart seconds even on a thin market. Older swaps
+ // Preserve the latest 25 trades and chart history even on a thin market. Older swaps
  // never enter the rolling activity counts or trigger historical orders.
  if(batch[0].time<=cutoff)rememberOlder(batch.filter(q=>q.time<=cutoff));
  if(!quote&&newest.time<=cutoff){
@@ -100,7 +100,7 @@ function drain(){
   else {quote=q;price=q.p;series=[price];tape.push(q)}
  }
  prune(now);
- selectLoadWindow();
+ updateCapture();
  if(active&&!position&&!over)startObservedRound();
 }
 async function fetchSwaps(address){
@@ -248,7 +248,7 @@ async function historyData(){
  }catch(e){historyNote=e.message+' · Retrying day snapshot.'}finally{historyBusy=false}
 }
 function feedStatus(){
- if(pool&&watching()&&!position&&chartBars().length<5)return 'Capture · '+chartBars().length+'/5 chart candles'+(feedNote?' · '+feedNote:'');
+ if(pool&&watching()&&!position&&captureCount()<captureSize)return 'Capture · '+captureCount()+'/'+captureSize+' trades'+(feedNote?' · '+feedNote:'');
  if(!pool||feedNote)return feedNote;
  if(!live())return 'Checking market feed…';
  if(!quote||!tape.length)return 'Watching the market · Waiting for the next trade';
@@ -457,7 +457,7 @@ $('csv').onclick=()=>exportReport(true);
 function reset(){
  chartFills.length=0;
  capturedWindow=null;
- selectLoadWindow();
+ updateCapture();
  broker.clearAllocation();
  recovering=false;
  dir=0;startLeg();
@@ -472,29 +472,21 @@ function rememberOlder(swaps){
  for(const q of swaps)seen.set(q.key,q);
  const all=[...seen.values()].sort((a,b)=>a.time-b.time);
  const from=secondCandles(all).slice(-6)[0]?.t;
- older=all.filter(q=>q.time>=from*1000)
+ older=all.filter((q,i)=>i>=all.length-captureSize||q.time>=from*1000)
 }
 // The chart owns the candles. Keep each close's swap index for the Watcher.
 let chart=null;
-// Keep a reference to the chart candle holding the high in the latest five.
-function highestCandle(bars){
- return bars.slice(-5).reduce((best,b)=>!best||b.h>=best.h?b:best,null)
-}
 function chartBars(){return chartData().bars}
 function chartData(){
  if(!chart||chart.older!==older||chart.tape!==tape){
   const first=tape[0]?.time??Infinity;
   const swaps=older.filter(q=>q.time<first);
   chart={older,tape,swaps,offset:swaps.length,bars:secondCandles(swaps),count:0}
-  chart.highBar=highestCandle(chart.bars)
  }
  while(chart.count<tape.length){
   const swap=tape[chart.count++];
   const bars=chart.bars;
   appendCandle(bars,swap,chart.swaps.push(swap)-1);
-  const current=bars.at(-1);
-  if(!chart.highBar||current.h>=chart.highBar.h)chart.highBar=current;
-  else if(chart.highBar===bars.at(-6))chart.highBar=highestCandle(bars)
  }
  return chart
 }
@@ -530,7 +522,7 @@ function accept(q){
  const data=chartData();
  price=data.bars.at(-1).c;
  moves.push(m);moves=moves.slice(-12);series.push(price);series=series.slice(-85);
- if(active&&position)onChartUpdate(data,m)
+ if(active&&position){updateCapture(data);onChartUpdate(data,m)}
 }
 function onChartUpdate(data,m){
  const close=data.bars.at(-1),q=data.swaps[close.last];
@@ -588,21 +580,20 @@ const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
  rideTrades=0;
- low=price;high=dir<0&&watching()?chartData().highBar.h:price;capturing=false;riding=dir===1;evidence=null
+ low=price;high=price;
+ if(dir<0&&watching()&&capturedWindow)({low,high}=capturedWindow);
+ capturing=false;riding=dir===1;evidence=null
 }
-function captureSnapshot({bars}=chartData()){
- return {bars:bars.slice(-5)}
+const captureSize=25;
+function captureCount(){
+ return Math.min(captureSize,chartData().swaps.length)
 }
-// Select once after the initial swap batch, before Play or any round.
-function selectLoadWindow(){
- if(!pool||capturedWindow)return;
- const {bars}=captureSnapshot();
- if(bars.length<5)return;
- capturedWindow={
-  bars:bars.map(bar=>({...bar})),
-  low:Math.min(...bars.map(b=>b.l)),
-  high:Math.max(...bars.map(b=>b.h))
- }
+function updateCapture(data=chartData()){
+ // Wallet-only buys are recorded as fills without creating a game round.
+ if(!pool||units>0||chartFills.at(-1)?.buy)return;
+ if(data.swaps.length<captureSize){capturedWindow=null;return}
+ const prices=data.swaps.slice(-captureSize).map(q=>q.p);
+ capturedWindow={low:Math.min(...prices),high:Math.max(...prices)}
 }
 function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const n=Math.min(block.size,Math.floor(last/2));
@@ -626,9 +617,13 @@ function watch(data=chartData()){
  const auto=watching(),review=riding&&elapsed>=reviewAt&&block.n>0,full=block.n>=block.size;
  if(review)reviewAt=300*(Math.floor(elapsed/300)+1);
  if(full)carry=block.remainder;
- if(auto&&dir<0)high=data.highBar.h;
- else if(price>high){high=price;if(riding)peakAt=elapsed}
- if((dir<0&&!capturing)||price<low)low=price;
+ if(auto&&dir<0){
+  low=capturedWindow?.low??price;
+  high=capturedWindow?.high??price
+ }else{
+  if(price>high){high=price;if(riding)peakAt=elapsed}
+  if((dir<0&&!capturing)||price<low)low=price
+ }
  // Use the chart's rolling swaps for velocity and flow, excluding older candles.
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
  if(!full&&!review)return;
@@ -642,7 +637,7 @@ function confirmedSale(reason,vote,fill){
  const sale=sell(fill),net=realized+sale;
  const extraUSD=held*Math.max(0,price-entry*1.0025)*(1-feeRate());
  observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:fees-beforeFee,above_target_usd:extraUSD});
- rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;
+ rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;updateCapture();
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
@@ -690,7 +685,8 @@ function markChartFill(buy,price,time){
  if(!(price>0&&Number.isFinite(price)))return;
  const t=Math.floor((time||quote?.time||Date.now())/1000);
  const range=capturedWindow?{high:capturedWindow.high,low:capturedWindow.low}:null;
- chartFills.push({buy,price,t,range})
+ chartFills.push({buy,price,t,range});
+ if(!buy)updateCapture()
 }
 function chartAnnotations(visible){
  const first=visible[0].t;
@@ -929,9 +925,9 @@ function render(){
   active&&!position?feedStatus():position&&watching()?'RIDE · Peak $'+fmt(high):
   position?why:pick?'Manual opening choice':ok?'Choose BUY manually':feedStatus());
  const beforeRide=!over&&!units&&!riding;
- const countBeforeBuy=Math.min(5,chartBars().length);
- put('clockLabel',beforeRide&&watching()?'Capture · chart candles':beforeRide?'Window clock · starts at BUY':'Window clock');
- put('clock',beforeRide?(watching()?countBeforeBuy+' / 5':'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
+ const countBeforeBuy=captureCount();
+ put('clockLabel',beforeRide&&watching()?'Capture · trades':beforeRide?'Window clock · starts at BUY':'Window clock');
+ put('clock',beforeRide?(watching()?countBeforeBuy+' / '+captureSize:'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
  $('bar').style.cssText='width:'+Math.min(100,Math.abs(p)*(dir<0?100:40000))+'%;background:'+(p<0?'#ff8099':'#63efba');
  put('percent',position&&dir>0?Math.round(Math.abs(p)*40000)+'% '+(p<0?'away':'complete'):'');
