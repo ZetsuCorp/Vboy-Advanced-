@@ -802,7 +802,7 @@ function drawCandles(g,w,h){
  if(!last){
   paintWindow(w,h,null);label('Waiting for swaps…',w/2,h/2,muted,'center');return
  }
- const color=b=>b.c<b.o?down:up;
+ const color=b=>b.c<b.o?down:b.c>b.o?up:muted;
  const value=p=>p<1e-7||p>=1e7?p.toExponential(4):String(Number(p.toPrecision(6)));
  const axis=Math.ceil(Math.max(compact?86:96,g.measureText('$'+value(last.c)).width+22));
  const left=8,right=w-axis,bottom=h-25,top=compact?58:43,base=bottom-Math.round(h*.19);
@@ -898,8 +898,9 @@ function displayGoal(holding){
  const bars=chartBars().slice(-5);
  // Match the chart's body color, including the live candle.
  const red=bars.filter(b=>b.c<b.o).length;
+ const green=bars.filter(b=>b.c>b.o).length;
  const buy=!holding&&bars.length===5&&red>=3;
- $('goalCounts').textContent=bars.length?red+' red · '+(bars.length-red)+' green':'';
+ $('goalCounts').textContent=bars.length?red+' red · '+green+' green':'';
  $('goalSignal').textContent=buy?'BUY':'';
  $('goalVoter').className=buy?'lit':''
 }
