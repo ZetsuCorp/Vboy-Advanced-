@@ -304,7 +304,7 @@ function voteTable(events,table){
 let rideTrades=0,capturedWindow=null;
 function evaluateVote(mark,peak,signal){
  const complete=rows.length>=roundLimit;
- const reached=mark>=entry*(1+.0025-1e-12);
+ const reached=mark>=entry*(1+.25-1e-12);
  const far=(peak-mark)/entry>=.0025-1e-12;
  return scoreVotes(reached,far,!!signal?.turned,complete,complete)
 }
