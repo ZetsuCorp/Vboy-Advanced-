@@ -41,7 +41,7 @@ const broker=(()=>{
    game.closedUSD+=stake;
   }
  }
- function clearAllocation(){endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
+ function clearAllocation(){lastGoalTrade=buySecond=null;endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  let run=null,lastOverhead=0n;
  function endRun(){run=null}
  function mode(){return watching()?'Live SOL · automatic trades':'Manual'}
@@ -72,6 +72,28 @@ const broker=(()=>{
  function pause(){
   active=recovering=false;paused=!!position;
  }
+ let lastGoalTrade=null,buySecond=null;
+ function runGoal(){
+  const holding=rawHeld>0n;
+  let reason='';
+  if(holding){
+   const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
+   const red=bars.filter(b=>b.c<b.o).length;
+   const green=bars.filter(b=>b.c>b.o).length;
+   put('goalCounts',red+' red · '+green+' green');
+   const current=bars.at(-1),move=goalMove();
+   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
+   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
+   else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
+   put('goalSignal',reason?'SELL':'SELL MODE');
+   $('goalVoter').className=reason?'lit':''
+  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
+  if(!reason||!active||!position||!run||!watching()||busy||pending||checking||
+     !unlocked()||run.session!==vboyWallet.session||run.mint!==mint||
+     !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
+  lastGoalTrade=quote.id;
+  pressButton(!holding,reason)
+ }
  function controls(){
   vboyWallet.controls(busy,checking,pending);
   const ok=unlocked()&&vboyWallet.balances;
@@ -99,6 +121,7 @@ const broker=(()=>{
   if(pending||busy&&!watching()){
    put('side',pending?'VERIFY':'QUOTE','big y');put('reason',orderStatus);
   }
+  runGoal()
  }
  function init(){
   $('buy').onclick=()=>buttonOrder(true);
@@ -248,6 +271,7 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
    }
   }
+  buySecond=p.buying?Math.floor(Number(item.blockTime)||quote.time/1000):null;
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   if(p.buying){lastOverhead=p.overhead;allocation=BigInt(p.inputLamports)}
   allocation+=(p.buying?-changeLamports:changeLamports)-feeLamports;
