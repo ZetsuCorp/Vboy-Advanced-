@@ -400,17 +400,11 @@ function voteTable(events,table){
 }
 
 let rideTrades=0,capturedWindow=null;
-function movementVotes({bars,at}){
- // Ignore unchanged swaps when finding the last direction and its predecessor.
- let direction=0,previous=0;
- for(let i=bars.at(-1).last;i>0;i--){
-  const move=Math.sign(at(i).p-at(i-1).p);
-  if(!move)continue;
-  if(direction){previous=move;break}
-  direction=move
- }
- const downturn=previous>0&&direction<0;
- const lkd=direction>0;
+function movementVotes({bars}){
+ // Match the chart: red below open, green otherwise.
+ const current=bars.at(-1),previous=bars.at(-2);
+ const lkd=current.c>=current.o;
+ const downturn=!!previous&&previous.c>=previous.o&&current.c<current.o;
  // Compare downward movement per candle, without counting upward moves as drops.
  const drops=bars.map(b=>Math.max(0,b.o-b.c));
  const total=drops.reduce((sum,d)=>sum+d,0);
@@ -638,14 +632,14 @@ function startLeg(){
  if(dir!==1)capturedWindow=null;
  low=price;high=dir<0&&watching()?chartData().highBar.h:price;capturing=false;riding=dir===1;evidence=null
 }
-function captureSnapshot({bars,swaps}=chartData()){
- return {bars:bars.slice(-5),at:i=>swaps[i]}
+function captureSnapshot({bars}=chartData()){
+ return {bars:bars.slice(-5)}
 }
 function checkWait(snapshot){
  if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return;
- const {bars,at}=snapshot||captureSnapshot();
+ const {bars}=snapshot||captureSnapshot();
  if(!bars.length)return;
- return evaluateCapture({bars,at},'Chart window')
+ return evaluateCapture({bars},'Chart window')
 }
 function brainSignal(side,mark,distance,signal){
  const vote=evaluateVote(mark,distance,signal);
@@ -653,9 +647,9 @@ function brainSignal(side,mark,distance,signal){
  const detail=side==='BUY'?'CAPTURE':'RIDE';
  return {side,yes,vote,detail,reason:detail+' · '+vote.action+' '+vote.score+'%'}
 }
-function buySignal({bars,at}){
+function buySignal({bars}){
  const bar=bars.at(-1);
- const signal=movementVotes({bars,at});
+ const signal=movementVotes({bars});
  return brainSignal('BUY',bar.c,bar.c-low,signal)
 }
 function sellSignal(data){
