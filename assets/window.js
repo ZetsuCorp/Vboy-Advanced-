@@ -996,7 +996,15 @@ function graph(id,a,mini){
  let grad=g.createLinearGradient(0,0,0,h);grad.addColorStop(0,color+'44');grad.addColorStop(1,color+'00');g.fillStyle=grad;g.lineTo(right,h);g.lineTo(5,h);g.fill();
  g.fillStyle=color;g.beginPath();g.arc(right,Y(a.at(-1)),3.5,0,Math.PI*2);g.fill()
 }
+function displayTurn(){
+ const panel=$('activeTurn'),side=units>0?'SELL':'BUY';
+ if(panel.dataset.side===side)return;
+ panel.dataset.side=side;
+ panel.children[0].textContent=side==='SELL'?'🔴 SELL TURN':'🟢 BUY TURN';
+ panel.children[1].textContent=side==='SELL'?'— Currently holding.':'— Waiting to purchase.'
+}
 function render(){
+ displayTurn();
  displayVotes();
  amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;

@@ -35,6 +35,9 @@
 @media(max-width:520px){#walletGrid dl{display:block}#walletGrid dl div{display:flex;align-items:baseline;justify-content:space-between;border:0;padding:5px 0}#walletGrid dd{text-align:right;margin:0}#walletGrid h2{margin-bottom:5px}#walletGrid dd small{margin:0}#wallet .walletTop{gap:6px}#walletTop button{padding:7px}}
 .chartStage{position:relative;margin:12px 0}.chartStage canvas{margin:0}#chartFX{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#chart{height:clamp(265px,33vw,344px);background:#090912;border-radius:6px}
 
+.activeTurn{display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:6px;padding:9px 6px;border:1px solid #3a3048;border-radius:10px;background:#171320;color:#d9d1e6;font-size:clamp(11px,2vw,13px)}
+.activeTurn b{color:#64efbd;letter-spacing:.5px}
+.activeTurn[data-side="SELL"] b{color:#ff8297}
 .voteStrip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:12px;padding:10px;background:#171320;border:1px solid #3a3048;border-radius:12px}
 .voteStrip>div{min-width:0;text-align:center;background:#211a2d;border:1px solid #392d49;border-radius:7px;padding:9px 0;transition:background .15s,border-color .15s}
 .voteStrip span,.voteStrip small{display:block;color:#b7a9c9;font-size:clamp(9px,1.4vw,11px);line-height:1.3}
@@ -72,6 +75,7 @@
 <div class="card"><div class="cap">Rounds</div><div class="big" id="rounds">0 / 20</div><div class="amountRow"><label for="roundLimit">Total</label><input id="roundLimit" aria-label="Total game rounds" required type="number" inputmode="numeric" autocomplete="off" min="1" step="1" value="20"><button type="button" id="extend" aria-label="Add 20 rounds">+20</button></div><small id="roundError" role="alert" class="r"></small><small id="wins">0 profitable</small></div>
 <div class="card"><div class="cap">Time in play</div><div class="big" id="total">00:00</div><small id="timeGoal">100-minute goal</small></div>
 </div>
+<div id="activeTurn" class="activeTurn" data-side="BUY" role="status" aria-atomic="true"><b>🟢 BUY TURN</b><span>— Waiting to purchase.</span></div>
 <div class="voteStrip" id="voteStrip" role="group" aria-label="Watcher votes">
 <div><span>Goal</span><b>—</b><small>—</small></div>
 <div><span>Distance</span><b>—</b><small>—</small></div>
@@ -124,4 +128,4 @@
 <script src="assets/vhouse-market-data.js?v=sol1"></script>
 <script src="assets/wallet-controller.js?v=walletLink1"></script>
 <script src="assets/vboy.js?v=windowPins1"></script>
-<script src="assets/window.js?v=chartStream1"></script></body></html>
+<script src="assets/window.js?v=activeTurn1"></script></body></html>
