@@ -181,15 +181,6 @@ const broker=(()=>{
   signal={buying,reason,vote};
   try{button.click()}finally{signal=null}
  }
- // Approximate constant-product execution from the selected pool's USD liquidity.
-
- function estimatedOutput(quoted,usd){
-  const depth=Number.isFinite(poolLiquidity)&&poolLiquidity>0?poolLiquidity/2:Infinity;
-  const [n,d]=decimalRatio(1+usd/depth);
-  const output=quoted*d/n;
-  check(output>0n,'Trade Value is too small.');
-  return output
- }
  async function buttonOrder(buying){
   if($(buying?'buy':'sell').disabled||busy||checking||!asset)return;
   const decision=signal;
@@ -212,15 +203,15 @@ const broker=(()=>{
    const [pn,pd]=decimalRatio(mark),[sn,sd]=decimalRatio(sol);
    const scale=10n**BigInt(mintDecimals);
    if(buying){
-    const quoted=lamports*sn*pd*scale/(1000000000n*sd*pn);
-    count=estimatedOutput(quoted,Number(lamports)/1e9*sol);
+    count=lamports*sn*pd*scale/(1000000000n*sd*pn);
+    check(count>0n,'Trade Value is too small.');
     delta=-lamports
    }else{
     count=rawHeld||held;
     check(count>0n&&count<=held,'Simulated position is too small.');
     roundQuantity=rawHeld;
-    const quoted=count*pn*sd*1000000000n/(scale*pd*sn);
-    delta=estimatedOutput(quoted,Number(count)/Number(scale)*Number(mark))
+    delta=count*pn*sd*1000000000n/(scale*pd*sn);
+    check(delta>0n,'Trade Value is too small.')
    }
    const {signature,line}=practiceWallet.applyFill(mint,coin,mintDecimals,buying,count,delta);
    markChartFill(buying,Math.abs(Number(delta))/1e9*sol/(Number(count)/10**mintDecimals),quote?.time);
