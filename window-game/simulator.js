@@ -56,7 +56,7 @@ const broker=(()=>{
  }
  function clearAllocation(){
   practiceWallet.reset();
-  rawHeld=0n;endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
+  lastGoalTrade=null;rawHeld=0n;endRun();lastOverhead=0n;game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  let run=null,lastOverhead=0n;
  function endRun(){run=null}
  function mode(){return watching()?'Simulated automatic trades':'Manual'}
@@ -74,6 +74,25 @@ const broker=(()=>{
   return BigInt(a+b.padEnd(d,'0').slice(0,d))
  }
  function pause(){active=recovering=false;paused=!!position}
+ let lastGoalTrade=null;
+ function runGoal(){
+  const holding=rawHeld>0n;
+  let reason='';
+  if(holding){
+   const bars=chartBars().slice(-5);
+   const red=bars.filter(b=>b.c<b.o).length;
+   if(Number(delta.toFixed(3))>1.50)reason='Goal · LAST MOVE '+pct(delta);
+   else if(bars.length===5&&red>=4)reason='Goal · four or more red';
+   else if(bars.length===5&&bars.length-red>=4)reason='Goal · four or more green';
+   put('goalSignal',reason?'SELL':'SELL MODE');
+   $('goalVoter').className=reason?'lit':''
+  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
+  // A fill redraws the chart. Never trade the same update twice.
+  if(!reason||!active||!position||!run||!watching()||busy||checking||
+     !quote||lastGoalTrade===quote.id||rows.length>=run.limit)return;
+  lastGoalTrade=quote.id;
+  pressButton(!holding,reason)
+ }
  function controls(){
   displayGame();
   const balances=practiceWallet.balances(mint);
@@ -97,7 +116,7 @@ const broker=(()=>{
   if(!units&&!active&&!recovering&&(!rate||size<=0n)){
    $('play').disabled=true;
   }
-
+  runGoal()
  }
  async function refresh(){
   if(busy||checking)return;
