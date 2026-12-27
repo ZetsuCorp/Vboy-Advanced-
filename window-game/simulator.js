@@ -74,22 +74,22 @@ const broker=(()=>{
   return BigInt(a+b.padEnd(d,'0').slice(0,d))
  }
  function pause(){active=recovering=false;paused=!!position}
- let lastGoalTrade=null;
+ let lastGoalTrade=null,buySecond=null;
  function runGoal(){
   const holding=rawHeld>0n;
   let reason='';
   if(holding){
-   const bars=chartBars().slice(-5);
+   const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
    const red=bars.filter(b=>b.c<b.o).length;
-   if(Number(delta.toFixed(3))>1.50)reason='Goal · LAST MOVE '+pct(delta);
-   else if(bars.length===5&&red>=4)reason='Goal · four or more red';
-   else if(bars.length===5&&bars.length-red>=4)reason='Goal · four or more green';
+   put('goalCounts',red+' red · '+(bars.length-red)+' green');
+   if(delta>1.50+1e-12)reason='Goal · LAST MOVE '+pct(delta);
+   else if(red>=4)reason='Goal · four or more red';
+   else if(bars.length-red>=4)reason='Goal · four or more green';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
-  // A fill redraws the chart. Never trade the same update twice.
   if(!reason||!active||!position||!run||!watching()||busy||checking||
-     !quote||lastGoalTrade===quote.id||rows.length>=run.limit)return;
+     !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
   pressButton(!holding,reason)
  }
@@ -250,6 +250,7 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals
    }
   }
+  buySecond=p.buying?Math.floor(quote.time/1000):null;
   rawHeld=p.buying?count:0n;decimals=mintDecimals;
   allocation=p.buying?0n:allocation+amount;
   const qty=Number(count)/10**decimals,usd=Number(amount)/1e9*sol;
