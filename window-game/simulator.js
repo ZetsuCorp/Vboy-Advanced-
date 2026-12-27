@@ -87,9 +87,9 @@ const broker=(()=>{
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
-  // Do not reopen a BUY on the sale redraw. SELL evaluates immediately.
+  // A fill redraws the chart. Never trade the same update twice.
   if(!reason||!active||!position||!run||!watching()||busy||checking||
-     !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
+     !quote||lastGoalTrade===quote.id||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
   pressButton(!holding,reason)
  }
@@ -260,4 +260,3 @@ const broker=(()=>{
  }
  return {simulated:true,metadata,pressButton,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy}}
 })();
-
