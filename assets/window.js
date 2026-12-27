@@ -486,7 +486,7 @@ $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
 function reset(){
  chartFills.length=0;
- displayedVote=null;
+ displayedVote=null;captureId=null;
  broker.clearAllocation();
  recovering=false;
  dir=0;startLeg();
@@ -612,11 +612,12 @@ function stopGame(){
  active=position=false;over=true;note=(rows.length===roundLimit?'Window complete':'Balance exhausted')+' · '+rows.filter(r=>r.net>0).length+' profitable rounds · '+rows.reduce((a,r)=>a+r.sw,0)+' switches · '+clock(total)+' · '+money(cap-startingAmount)+' · '+goalText(cap-startingAmount)
 }
 // Only the paced tape is visible here. The provider queue contains later swaps.
+let saleCandle=null,captureId=null;
 let high=0,low=0,capturing=false,riding=false,evidence=null;
 const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
- rideTrades=0;
+ rideTrades=0;saleCandle=null;
  if(dir!==1)capturedWindow=null;
  low=price;high=dir<0&&watching()?chartData().highBar.h:price;capturing=false;riding=dir===1;evidence=null
 }
@@ -627,7 +628,17 @@ function checkWait(snapshot){
  if(!active||!position||dir>=0||!watching()||broker.busy||capturing)return;
  const {bars,at}=snapshot||captureSnapshot();
  if(bars.length!==5)return;
- return evaluateCapture({bars,at},'Last five chart candles')
+ const bar=bars.at(-1),prior=at(bar.last-1);
+ if(saleCandle!==null){
+  if(bar.t<=saleCandle||bar.c<bar.o||(prior&&bar.c<prior.p)){
+   // Observe the real vote, but do not dispatch while the decline continues.
+   displayedVote=buySignal({bars,at});
+   return true
+  }
+  saleCandle=null;
+  return evaluateCapture({bars,at},'Decline stopped')
+ }
+ return evaluateCapture({bars,at},breaksWindow(bars)?'Red break below window':'Last five chart candles')
 }
 function captureSignal({bars,at},side=1,afterId=null){
  // Use only information through each candle close.
@@ -739,11 +750,35 @@ function confirmedSale(reason,vote,fill){
  rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;capturedWindow=null;price=mark;
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
- begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
+ begin();
+ if(watching()&&dir<0){
+  const snapshot=captureSnapshot();
+  saleCandle=snapshot.bars.at(-1).t;
+  displayedVote=buySignal(snapshot)
+ }
+ note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 // Evaluate one current decision from the chart, never replay old swaps as orders.
+function breaksWindow(bars){
+ const last=bars.at(-1);
+ return last.c<last.o&&last.c<Math.min(last.o,...bars.slice(0,-1).map(b=>b.l))
+}
 function startObservedRound(){
- if(!active||position||!ready()||over)return;
+ if(!active||position||over)return;
+ if(!ready()){
+  // Observe immediately. An incomplete window cannot dispatch an order.
+  if(watching()&&quote&&quote.id!==captureId){
+   const {bars}=captureSnapshot();
+   if(!bars.length)return;
+   captureId=quote.id;
+   capturing=true;
+   low=Math.min(...bars.map(b=>b.l));
+   high=Math.max(...bars.map(b=>b.h));
+   observe('Capture',breaksWindow(bars)?'Red break below window':'Play · collecting candles',
+    {capture_low_usd:low,capture_high_usd:high})
+  }
+  return
+ }
  price=watching()?chartBars().at(-1).c:quote.p;gameId=quote.id;
  if(watching())pick=0;
  begin();
