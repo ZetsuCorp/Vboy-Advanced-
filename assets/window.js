@@ -592,9 +592,9 @@ function begin(){
  observe(dir===1?'BUY':'SOL',pick?'Manual open':watching()&&!rows.length?'Start from chart':'Wait for dip',{fill_usd:dir===1?price:'',fee_paid:fees-beforeFee});
  const openBuy=pick===1;pick=0;note='Round '+(rows.length+1)+' opened '+(dir===1?'BUY at $':'in USD at $')+fmt(entry);if(openBuy)enterRide('Manual')
 }
-function enterRide(reason){
+function enterRide(reason,vote=null){
  if(!active||!position||units||!ready()||!freshTrade())return;
- broker.pressButton(true,reason,null)
+ broker.pressButton(true,reason,vote)
 }
 function confirmedBuy(reason,fill){
  // Compare market movement with the execution price. Keep fees and rent in wallet P&L.
@@ -648,23 +648,41 @@ function captureSignal({bars,at},side=1,afterId=null){
  const totalRide=firstThree+rideVote(bars[3])+rideVote(bars[4]);
  return {direction,totalRide,peak,latest,drop:downturns>=3}
 }
+function buySignal(snapshot){
+ const {direction,totalRide,peak,latest}=captureSignal(snapshot,-1);
+ return {side:'BUY',yes:totalRide>=3,vote:latest,detail:totalRide+'/5',peak,
+  reason:'CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE'}
+}
+function sellSignal(data){
+ const distance=capturedWindow?price-capturedWindow.low:high-price;
+ const vote=evaluateVote(price,distance,evidence);
+ const snapshot=captureSnapshot(data);
+ const dip=capturedWindow&&data.bars.at(-1).l<capturedWindow.low;
+ const drop=snapshot.bars.length===5&&captureSignal(snapshot,1,rideStartId).drop;
+ const reason=dip?'Dip below CAPTURE low':drop?'Five-candle drop':
+  vote.action==='RESET'?'SELL vote '+vote.score+'%':'';
+ return {side:'SELL',yes:!!reason,vote,reason,detail:dip?'Dip':drop?'Drop':reason?'SELL':'RIDE'}
+}
+// The vote strip and button handler consume the same decision.
+function applySignal(signal){
+ displayedVote=signal;
+ if(!signal.yes)return false;
+ const {side,reason,vote}=signal;
+ if(side==='BUY')enterRide(reason,vote);
+ else if(side==='SELL')finishSale(reason,{...vote,action:side});
+ return true
+}
 function evaluateCapture(snapshot,reason){
  const {bars}=snapshot;
  capturing=true;
  low=Math.min(...bars.map(b=>b.l));
  observe('Capture',reason);
- const {direction,totalRide,peak,latest}=captureSignal(snapshot,-1);
- // The five votes authorize entry only at the current window's bottom.
- const atLow=price===low&&low<peak;
- const buyNow=totalRide>=3&&atLow;
- displayedVote={vote:latest,side:'BUY',yes:buyNow,detail:totalRide+'/5'};
- decision='CAPTURE · '+direction+' after 3 · '+totalRide+'/5 RIDE';
+ const signal=buySignal(snapshot);
+ decision=signal.reason;
  capturing=false;
- if(!buyNow){observe('Hold',decision+' · WAIT');return false}
- // Copy the winning window. The chart continues updating its newest candle.
- capturedWindow={bars:bars.map(bar=>({...bar})),low,high:peak};
- enterRide(decision);
- return true
+ if(signal.yes)capturedWindow={bars:bars.map(bar=>({...bar})),low,high:signal.peak};
+ if(applySignal(signal))return true;
+ observe('Hold',decision+' · WAIT');return false
 }
 function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const n=Math.min(block.size,Math.floor(last/2));
@@ -698,19 +716,9 @@ function watch(data=chartData()){
  evidence=dir<0&&auto?null:estimate(data.count-1,i=>data.swaps[data.offset+i]);
  if(auto&&dir<0&&checkWait())return;
  if(auto&&riding&&block.n>0){
-  const distance=capturedWindow?price-capturedWindow.low:high-price;
-  const vote=evaluateVote(price,distance,evidence);
-  const snapshot=captureSnapshot(data);
-  const dip=capturedWindow&&data.bars.at(-1).l<capturedWindow.low;
-  const drop=snapshot.bars.length===5&&captureSignal(snapshot,1,rideStartId).drop;
-  // Only voted sales wait for the top. Preserve both immediate downside exits.
-  const atHigh=!capturedWindow||price>=capturedWindow.high;
-  const reason=dip?'Dip below CAPTURE low':drop?'Five-candle drop':
-   atHigh&&vote.action==='RESET'?'SELL vote '+vote.score+'%':'';
-  displayedVote={vote,side:'SELL',yes:!!reason,detail:dip?'Dip':drop?'Drop':reason?'SELL':'RIDE'};
-  if(reason){
-   finishSale(reason,{...vote,action:'SELL'});return
-  }
+  const signal=sellSignal(data);
+  if(applySignal(signal))return;
+  const {vote}=signal;
   observe('Vote','RIDE '+vote.score+'%',voteFields(vote))
  }
  if(!full&&!review)return;
