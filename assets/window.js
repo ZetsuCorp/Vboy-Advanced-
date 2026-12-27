@@ -537,7 +537,7 @@ const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
 // Shared by the simulator and wallet. A quiet market does not invalidate the chart.
 const freshTrade=()=>!!quote&&quote.time<=feedNow();
 const dayOpenReady=()=>opening>0&&dateKey===dayKey(feedNow());
-const ready=()=>!!quote&&(watching()?position||chartBars().length>=5:tape.length>0&&dayOpenReady());
+const ready=()=>!!quote&&(watching()?position||chartBars().length>0:tape.length>0&&dayOpenReady());
 function setBlock(){
  prune(feedNow());
  blockVolume=tape.length;
@@ -750,7 +750,7 @@ function startObservedRound(){
  if(watching()){
   const snapshot=captureSnapshot(),{bars}=snapshot;
   low=Math.min(...bars.map(b=>b.l));
-  checkWait(snapshot) ?? evaluateCapture(snapshot,'Last five chart candles')
+  checkWait(snapshot)
  }
 }
 $('play').onclick=()=>{
@@ -1022,7 +1022,7 @@ function render(){
   active&&!position?feedStatus():position&&watching()?'RIDE · Peak $'+fmt(high):
   position?why:pick?'Manual opening choice':ok?'Choose BUY manually':feedStatus());
  const beforeRide=!over&&!units&&!riding;
- const countBeforeBuy=position?5:Math.min(5,chartBars().length);
+ const countBeforeBuy=Math.min(5,chartBars().length);
  put('clockLabel',beforeRide&&watching()?'Capture · chart candles':beforeRide?'Window clock · starts at BUY':'Window clock');
  put('clock',beforeRide?(watching()?countBeforeBuy+' / 5':'00:00'):(elapsed>300?'+':'')+clock(Math.abs(300-elapsed)),'big '+(elapsed>300?'r':'y'));
  put('progress',position?pct(p*100):'—',col(p));
