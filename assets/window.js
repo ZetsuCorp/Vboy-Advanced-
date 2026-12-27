@@ -894,8 +894,19 @@ function graph(id,a,mini){
  let grad=g.createLinearGradient(0,0,0,h);grad.addColorStop(0,color+'44');grad.addColorStop(1,color+'00');g.fillStyle=grad;g.lineTo(right,h);g.lineTo(5,h);g.fill();
  g.fillStyle=color;g.beginPath();g.arc(right,Y(a.at(-1)),3.5,0,Math.PI*2);g.fill()
 }
+function displayGoal(holding){
+ const bars=chartBars().slice(-5);
+ // Match the chart's body color, including the live candle.
+ const red=bars.filter(b=>b.c<b.o).length;
+ const buy=!holding&&bars.length===5&&red>=3;
+ $('goalCounts').textContent=bars.length?red+' red · '+(bars.length-red)+' green':'';
+ $('goalSignal').textContent=buy?'BUY':'';
+ $('goalVoter').className=buy?'lit':''
+}
 function displayTurn(){
- const panel=$('activeTurn'),side=units>0?'SELL':'BUY';
+ const holding=units>0||chartFills.at(-1)?.buy;
+ displayGoal(holding);
+ const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
  panel.dataset.side=side;
  panel.children[0].textContent=side==='SELL'?'🔴 SELL TURN':'🟢 BUY TURN';
