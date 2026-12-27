@@ -358,9 +358,8 @@ const earningsGoal=0.10;
 const goalText=net=>net>=earningsGoal-1e-12?'Goal reached · '+money(Math.max(0,net-earningsGoal))+' above goal':'$'+(earningsGoal-net).toFixed(4)+' to goal';
 let reviewAt=300,waiting=0,peakAt=0;
 const voteKeys=['goal','distance','downturn','lkd','velocity'];
-function scoreVotes(goal,far,down,lkd,velocity){
- const answers=[goal,far,down,lkd,velocity];
- const points=answers.map((yes,i)=>(i<4?yes:!yes)?20:0);
+function scoreVotes(answers){
+ const points=answers.map(yes=>yes===true?20:0);
  const score=points.reduce((sum,x)=>sum+x,0);
  return {answers,points,score,action:score>50?'YES':'NO'}
 }
@@ -370,10 +369,10 @@ function displayVotes(){
  const current=watching()?displayedVote:null;
  const vote=current?.vote;
  for(let i=0;i<5;i++){
-  const cell=cells[i],points=vote?.points[i];
+  const cell=cells[i],points=vote?.points[i],enabled=vote?.answers[i]!=null;
   cell.className=points?'lit':'';
-  cell.children[1].textContent=vote?(vote.answers[i]?'YES':'NO'):'—';
-  cell.children[2].textContent=vote?(points?'+20%':'0%'):'—'
+  cell.children[1].textContent=enabled?(vote.answers[i]?'YES':'NO'):'—';
+  cell.children[2].textContent=enabled?(points?'+20%':'0%'):'—'
  }
  cells[5].children[1].textContent=vote?vote.score+'%':'—';
  cells[5].children[2].textContent='/ 100%';
@@ -400,7 +399,7 @@ function voteTable(events,table){
 }
 
 let rideTrades=0,capturedWindow=null;
-function movementVotes({bars}){
+function movementVotes(bars){
  // Match the chart: red below open, green otherwise.
  const current=bars.at(-1);
  const lkd=current.c>=current.o;
@@ -411,18 +410,15 @@ function movementVotes({bars}){
   peak=Math.max(peak,bars[i].h)
  }
  const downturn=(peak>0&&current.c<=peak*0.75)||redCount>=5;
+ return {downturn,lkd}
+}
+function acceleratedDecline(bars){
  // Compare downward movement per candle, without counting upward moves as drops.
  const drops=bars.map(b=>Math.max(0,b.o-b.c));
  const total=drops.reduce((sum,d)=>sum+d,0);
  const one=drops.at(-1),two=one+(drops.at(-2)??0);
  const tolerance=Number.EPSILON*bars.at(-1).c*bars.length;
- const velocity=one*bars.length>total+tolerance||two*bars.length>2*total+tolerance;
- return {downturn,lkd,velocity}
-}
-function evaluateVote(mark,distance,signal){
- const reached=mark>=entry*(1+.25-1e-12);
- const far=distance/entry>=.0025-1e-12;
- return scoreVotes(reached,far,signal.downturn,signal.lkd,signal.velocity)
+ return one*bars.length>total+tolerance||two*bars.length>2*total+tolerance
 }
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
 function record(event,reason,extra={}){
@@ -634,6 +630,7 @@ let high=0,low=0,capturing=false,riding=false,evidence=null;
 const watching=()=>$('watch').checked;
 const phase=()=>dir>0?'RIDE':(capturing?'CAPTURE':'WAIT');
 function startLeg(){
+ displayedVote=null;
  rideTrades=0;
  if(dir!==1)capturedWindow=null;
  low=price;high=dir<0&&watching()?chartData().highBar.h:price;capturing=false;riding=dir===1;evidence=null
@@ -647,20 +644,25 @@ function checkWait(snapshot){
  if(!bars.length)return;
  return evaluateCapture({bars},'Chart window')
 }
-function brainSignal(side,mark,distance,signal){
- const vote=evaluateVote(mark,distance,signal);
+function brainSignal(side,vote){
  const yes=vote.action==='YES';
  const detail=side==='BUY'?'CAPTURE':'RIDE';
  return {side,yes,vote,detail,reason:detail+' · '+vote.action+' '+vote.score+'%'}
 }
+// Checklist order: Goal, Distance, Downturn, LKD, Velocity. Null is inactive.
 function buySignal({bars}){
- const bar=bars.at(-1);
- const signal=movementVotes({bars});
- return brainSignal('BUY',bar.c,bar.c-low,signal)
+ const current=bars.at(-1);
+ const {downturn,lkd}=movementVotes(bars);
+ const rising=current.c>current.o;
+ const offLow=low>0&&(current.c-low)/low>=.0025-1e-12;
+ return brainSignal('BUY',scoreVotes([rising,offLow,!downturn,lkd,null]))
 }
 function sellSignal(data){
- const distance=capturedWindow?price-capturedWindow.low:high-price;
- return brainSignal('SELL',price,distance,movementVotes(captureSnapshot(data)))
+ const {bars}=captureSnapshot(data);
+ const {downturn,lkd}=movementVotes(bars);
+ const moved=entry>0&&Math.abs(price-entry)/entry>=.0025-1e-12;
+ const velocity=downturn?acceleratedDecline(bars):null;
+ return brainSignal('SELL',scoreVotes([null,moved,downturn,!lkd,velocity]))
 }
 // The vote strip and button handler consume the same decision.
 function applySignal(signal){
