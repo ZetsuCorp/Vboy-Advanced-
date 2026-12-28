@@ -158,7 +158,46 @@ function poolSwap(tx,other,state,usd){
  const flow=counter*usd;
  return {key:tx.transaction.signatures[0],time:tx.blockTime*1000,p:-flow/amount,flow}
 }
-function streamChart(pair){
+// PumpSwap Anchor BuyEvent and SellEvent, pump-public-docs/idl/pump_amm.json.
+// Read actual vault deltas (including LP fees), never max/min order limits.
+const pumpAMM='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA';
+function pumpDecoder(state,other,decimals){
+ const base=state.slice(43,75),counter=state.slice(75,107);
+ const token=addressBytes(mint),reverse=counter===token;
+ if((reverse?base:counter)!==addressBytes(other)||(!reverse&&base!==token))return;
+ const scale=[mint,other].map(m=>decimals.get(m));
+ if(!scale.every(d=>Number.isInteger(d)&&d>=0&&d<=255))return;
+ const target=addressBytes(pool);
+ return function decode(v,usd){
+  if(v.err||!v.signature||!(usd>0))return;
+  let amount=0n,quoteAmount=0n,time=0;
+  const stack=[];
+  for(const line of v.logs||[]){
+   if(line==='Log truncated')return;
+   if(line.startsWith('Program ')&&line.includes(' invoke [')){stack.push(line.split(' ')[1]);continue}
+   if(/^Program \w+ (success|failed:)/.test(line)){
+    if(line.includes('failed:'))return;
+    stack.pop();continue
+   }
+   if(stack.at(-1)!==pumpAMM||!line.startsWith('Program data: '))continue;
+   let raw;
+   try{raw=atob(line.slice(14))}catch{return}
+   if(raw.length<152||raw.slice(120,152)!==target)continue;
+   const data=new DataView(Uint8Array.from(raw.slice(0,112),c=>c.charCodeAt(0)).buffer);
+   const id=data.getBigUint64(0);
+   const side=id===0x67f4521f2cf57777n?1n:id===0x3e2f370aa503dc2an?-1n:0n;
+   if(!side)continue;
+   time=Number(data.getBigInt64(8,true))*1000;
+   amount-=side*data.getBigUint64(16,true);
+   quoteAmount+=side*data.getBigUint64(104,true)
+  }
+  if(stack.length||time<=0||time>Date.now()+5000)return;
+  const volume=Number(reverse?quoteAmount:amount)/10**scale[0];
+  const flow=Number(reverse?amount:quoteAmount)/10**scale[1]*usd;
+  if(volume*flow<0&&Number.isFinite(flow/volume))return {key:v.signature,time,flow,p:-flow/volume}
+ }
+}
+function streamChart(pair,decimals){
  const otherLeg=leg==='base'?'quote':'base';
  const other=pair.relationships[otherLeg+'_token'].data.id.replace(/^solana_/,'');
  let usd=Number(pair.attributes[otherLeg+'_token_price_usd']),rateAt=Date.now();
@@ -173,12 +212,65 @@ function streamChart(pair){
   }catch{}
  }
  if(!(usd>0))updateRate();
+ // The provider can lag at either commitment. Merge by signature and slot.
+ let decode,latestSlot=0;
+ const extras=new Set();
+ function known(key){return tape.some(s=>s.key===key||s.signature===key)||queue.some(s=>s.key===key||s.signature===key)}
+ function publish(q,slot){
+  if(!q||known(q.key)||slot<latestSlot||q.time<(quote?.time||0))return;
+  latestSlot=slot;
+  ingest([q],true);
+  // Let the existing controller act on this tick before the next paint.
+  if(active&&position&&watching()&&!broker.busy){displayTurn();broker.render()}
+  refresh()
+ }
+ function parallel(primary,url,relay=false){
+  if(stopped||primary!==socket||primary.readyState!==WebSocket.OPEN)return;
+  const fast=new WebSocket(url);
+  extras.add(fast);
+  let sub,timer;
+  const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>fast.close(),25000)};
+  arm();
+  fast.onopen=()=>{
+   if(relay)return;
+   fast.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',params:[{mentions:[pool]},{commitment:'processed'}]}));
+   fast.send(JSON.stringify({jsonrpc:'2.0',id:2,method:'slotSubscribe',params:[]}))
+  };
+  fast.onmessage=({data})=>{
+   if(stopped||primary!==socket||!extras.has(fast))return;
+   const msg=JSON.parse(data);
+   if(msg.error){fast.close();return}
+   arm();
+   if(msg.id===1)sub=msg.result;
+   if(!relay&&(msg.method!=='logsNotification'||sub===undefined||msg.params.subscription!==sub))return;
+   const result=relay?msg:msg.params.result;
+   const v=result.value,slot=result.context?.slot;
+   if(!v||v.err||!Number.isSafeInteger(slot)||slot<latestSlot||known(v.signature))return;
+   if(Date.now()-rateAt>30000)updateRate();
+   publish(decode(v,usd),slot)
+  };
+  fast.onclose=()=>{
+   clearTimeout(timer);
+   if(extras.delete(fast))setTimeout(()=>parallel(primary,url,relay),5000)
+  }
+ }
  function connect(){
   if(stopped)return;
   const ws=socket=new WebSocket('wss://solana-rpc.publicnode.com');
   const waiting=new Set();
   const setup=state?null:chartRPC('getAccountInfo',pool,{encoding:'base64',commitment:'confirmed'})
    .then(r=>{state=atob(r.value.data[0]);program=r.value.owner}).catch(()=>{if(!state)ws.close()});
+  Promise.resolve(setup).then(()=>{
+   if(program!==pumpAMM||ws!==socket||stopped)return;
+   decode=pumpDecoder(state,other,decimals);
+   if(!decode)return;
+   const start=()=>{
+    parallel(ws,'wss://solana-rpc.publicnode.com');
+    const relay=window.VBoyYellowstoneRelay;
+    if(relay?.startsWith('wss://'))parallel(ws,relay+'?pool='+pool,true)
+   };
+   if(ws.readyState===WebSocket.OPEN)start();else ws.addEventListener('open',start,{once:true})
+  });
   const history=()=>fetchSwaps(pool).then(data=>{
    if(ws!==socket||stopped||ws.readyState!==WebSocket.OPEN)return;
    ingest(data);refresh()
@@ -191,7 +283,7 @@ function streamChart(pair){
    ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',params:[{mentions:[pool]},{commitment:'confirmed'}]}));
    ws.send(JSON.stringify({jsonrpc:'2.0',id:2,method:'slotSubscribe',params:[]}))
   };
-  ws.onmessage=({data})=>{
+  ws.onmessage=async({data})=>{
    if(ws!==socket||stopped)return;
    const msg=JSON.parse(data);
    if(msg.error){ws.close();return}
@@ -202,8 +294,20 @@ function streamChart(pair){
    const v=msg.params.result.value,key=v.signature;
    if(v.err||!key||waiting.has(key))return;
    if(Date.now()-rateAt>30000)updateRate();
+   if(!program){
+    await setup;
+    if(ws!==socket||stopped||ws.readyState!==WebSocket.OPEN||!program)return
+   }
    // A route can mention this pool without invoking its swap program.
    if(program&&v.logs?.length&&!v.logs.some(l=>l.startsWith('Program '+program+' invoke')||l.includes('Log truncated')))return;
+   const slot=msg.params.result.context.slot;
+   if(decode){
+    if(slot<latestSlot||known(key))return;
+    const q=decode(v,usd);
+    if(q){publish(q,slot);return}
+    // Ignore unrelated instructions on complete logs. Retain RPC for truncated events.
+    if(v.logs?.length&&!v.logs.some(l=>l.includes('Log truncated')||/^Program log: Instruction: (Buy|Sell)/.test(l)))return
+   }
    // Start reads in parallel, then publish in notification order even within a second.
    const read=async()=>{
     const opts={encoding:'jsonParsed',commitment:'confirmed',maxSupportedTransactionVersion:1};
@@ -215,22 +319,23 @@ function streamChart(pair){
     const tx=await job;
     waiting.delete(key);
     if(ws!==socket||stopped||ws.readyState!==WebSocket.OPEN)return;
-    if(!tx){ws.close();return}
+    if(!tx){if(!decode)ws.close();return}
     retry=1000;
     const q=poolSwap(tx,other,state,usd);
-    if(!q||tape.some(s=>s.key===key||s.signature===key)||queue.some(s=>s.key===key||s.signature===key))return;
-    ingest([q],true);refresh()
+    publish(q,slot)
    }).catch(()=>ws.close())
   };
   ws.onclose=()=>{
    clearTimeout(heartbeat);
    if(ws!==socket||stopped)return;
+   for(const fast of extras)fast.close();
+   extras.clear();
    lastSuccess=0;feedNote='Reconnecting market feed…';
    setTimeout(()=>{if(socket===ws)connect()},retry);
    retry=Math.min(30000,retry*2)
   }
  }
- window.addEventListener('pagehide',()=>{stopped=true;socket?.close()});
+ window.addEventListener('pagehide',()=>{stopped=true;for(const fast of extras)fast.close();extras.clear();socket?.close()});
  window.addEventListener('pageshow',()=>{if(stopped){stopped=false;connect()}});
  connect()
 }
@@ -285,7 +390,7 @@ async function resolveMint(){
   displayMarketCap(t.market_cap_usd??(leg==='base'?a.market_cap_usd:null));
   $('tradesLink').href='https://www.geckoterminal.com/solana/pools/'+pool;
   if(/^https:\/\//i.test(t.image_url)){const img=$('logo');img.onload=()=>img.hidden=false;img.src=t.image_url}
-  feedNote='';streamChart(x);historyData();render()
+  feedNote='';streamChart(x,new Map((r.included||[]).map(t=>[t.id.replace(/^solana_/,''),t.attributes.decimals])));historyData();render()
  }catch{feedNote='Unable to look up this mint. Retrying automatically.';setTimeout(resolveMint,30000)}
 }
 function marketSetup(){
