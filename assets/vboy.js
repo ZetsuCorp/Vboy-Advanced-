@@ -299,21 +299,27 @@ const broker=(()=>{
   if(!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   busy=true;message('');render();
   try{
-   const {q,usd,sol,roundQuantity,lamports}=await quoteOrder(buying);
+   let response;
    if(!direct){
+    const sol=vboyWallet.rate,b=vboyWallet.balances,lamports=entered();
     check(active&&watching()&&run&&run.session===vboyWallet.session&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
-    check(q.slippagePercent===3,'Unexpected swap tolerance.');
-    if(buying){
-     const maximum=BigInt(q.maxWalletDebitLamports);
-     const tradeLimit=BigInt(q.solLimitLamports);
-     const costs=BigInt(q.networkFeeLamports)+BigInt(q.accountRentLamports);
-     check(tradeLimit>0n&&tradeLimit<=(lamports*103n+99n)/100n&&maximum<=tradeLimit+costs,'Quote exceeds the trade limit plus fees and rent.');
-    }
-    else check(BigInt(q.minSolLamports)>BigInt(q.networkFeeLamports),'Sale minimum does not cover its network fee.');
+    check(ready()&&freshTrade()&&unlocked()&&Number.isFinite(sol)&&sol>0,'Feed or wallet unavailable.');
+    const availableSOL=raw(b.SOL,9);
+    const quantity=buying?0n:rawHeld;
+    check(buying?lamports>0n&&lamports<=availableSOL:quantity>0n&&raw(b[mint],decimals)>=quantity,'Insufficient SOL or token balance.');
+    const order={goal:true,venue,pool,mint,availableSOL:String(availableSOL)};
+    pending={buying,reason,vote,sol,direct,roundQuantity:quantity,inputLamports:String(lamports),saleQuantity:quantity,decimals,rent:0};
+    response=buying
+     ?await vboyWallet.buy({...order,action:'buy-token',lamports:String(lamports)})
+     :await vboyWallet.sell({...order,action:'sell-token',inputTokenRaw:String(quantity),decimals});
+    pending.decimals=response.tokenDecimals;
+    pending.rent=buying?Number(response.accountRentLamports)/1e9*sol:0;
+   }else{
+    const {q,usd,sol,roundQuantity}=await quoteOrder(buying);
+    check(unlocked()&&Date.now()<q.expiresAt,'Quote or PIN expired. Request a new quote.');
+    pending={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
+    response=await (buying?vboyWallet.buy:vboyWallet.sell)({action:buying?'buy-token':'sell-token',quote:{...q,usd}});
    }
-   check((direct||ready()&&freshTrade())&&unlocked()&&Date.now()<q.expiresAt,direct?'Quote or PIN expired. Request a new quote.':'Quote, feed or PIN expired.');
-   pending={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
-   const response=await (buying?vboyWallet.buy:vboyWallet.sell)({action:buying?'buy-token':'sell-token',quote:{...q,usd}});
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response.signature||''),'No valid signature. Check wallet history.');
    pending.signature=response.signature;
    if(!unlocked())return;

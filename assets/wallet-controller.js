@@ -22,7 +22,7 @@ const vboyWallet=(()=>{
   }
   const {data,error}=await auth.getClient().functions.invoke(name,options);
   // Keep a submitted order's signature available for verification after re-unlock.
-  if(current!==version&&data?.signature&&(body.action==='buy-token'||body.action==='sell-token'))return {signature:data.signature};
+  if(current!==version&&data?.signature&&(body.action==='buy-token'||body.action==='sell-token'))return {signature:data.signature,tokenDecimals:data.tokenDecimals,accountRentLamports:data.accountRentLamports};
   check(current===version, "Wallet locked.");
   if(error){let detail;try{detail=await error.context?.json()}catch{}
    const failure=Error(detail?.error||error.message);
