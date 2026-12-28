@@ -71,35 +71,25 @@ const broker=(()=>{
  function pause(){
   active=recovering=false;paused=!!position;
  }
- let lastGoalTrade=null,lastRejected=null,buySecond=null,redSellSecond=null;
- function goalState(){
-  const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
-  const red=bars.filter(b=>b.c<b.o).length;
-  const green=bars.filter(b=>b.c>b.o).length;
-  const current=bars.at(-1);
-  let reason='';
-  if(red>=4&&current.c<current.o){
-   if(redSellSecond===null&&active&&position&&run&&watching())redSellSecond=current.t;
-  }else if(current&&current.c>current.o){
-   const move=goalMove();
-   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-   else if(green>=4)reason='Goal · four or more green';
-   else if(redSellSecond!==null&&current.t>redSellSecond)reason='Goal · four or more red'
-  }
-  return {reason,red,green}
- }
+ let lastRejected=null;
+ let lastGoalTrade=null,buySecond=null;
  function runGoal(){
   const holding=rawHeld>0n;
   let reason='';
   if(holding){
-   const state=goalState();
-   reason=state.reason;
-   put('goalCounts',state.red+' red · '+state.green+' green');
+   const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
+   const red=bars.filter(b=>b.c<b.o).length;
+   const green=bars.filter(b=>b.c>b.o).length;
+   put('goalCounts',red+' red · '+green+' green');
+   const current=bars.at(-1),move=goalMove();
+   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
+   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
+   else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
   if(!reason||!active||!position||!run||!watching()||busy||checking||
-     !quote||lastRejected===quote.id||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
+     !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
   pressButton(!holding,reason)
  }
@@ -129,7 +119,7 @@ const broker=(()=>{
 
   if(!busy&&!pending&&!checking){
    if(rawHeld===0n)displayTurn();
-   runGoal();
+   if(quote&&lastRejected!==quote.id)runGoal();
    if(busy)controls()
   }
  }
@@ -294,7 +284,6 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
    }
   }
-  redSellSecond=null;
   buySecond=p.buying?Math.floor(fillTime/1000):null;
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   if(p.buying)allocation=BigInt(p.inputLamports);
@@ -333,7 +322,7 @@ const broker=(()=>{
     if(run.buy.pool!==pool||run.buy.venue!==venue)prepareOrders();
     const order={...(buying?run.buy:run.sell),availableSOL:String(availableSOL)};
     if(buying===(rawHeld>0n)||!reason)return;
-    if(buying?$('goalSignal').textContent!=='BUY':goalState().reason!==reason)return;
+    if($('goalSignal').textContent!==(buying?'BUY':'SELL'))return;
     pending={buying,reason,vote,sol,direct,roundQuantity:quantity,inputLamports:String(lamports),saleQuantity:quantity,decimals,rent:0};
     const submitted=buying
      ?vboyWallet.buy({...order,lamports:String(lamports)})
