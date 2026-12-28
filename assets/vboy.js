@@ -58,6 +58,11 @@ const broker=(()=>{
   check(uint(a)&&(!b||uint(b))&&!/[1-9]/.test(b.slice(d)),'Invalid token amount.');
   return BigInt(a+b.padEnd(d,'0').slice(0,d))
  }
+ let receiptTimer;
+ function retryReceipt(){
+  clearTimeout(receiptTimer);
+  if(pending?.signature&&!pending.received&&unlocked())receiptTimer=setTimeout(()=>refreshOrders().catch(e=>{if(unlocked())message(e.message)}),2000)
+ }
  async function refreshOrders(){
   if(busy||checking)return;
   checking=true;render();
@@ -66,7 +71,7 @@ const broker=(()=>{
    await vboyWallet.reload();
    syncInputs();
    if(pending)await reconcile();
-  }finally{checking=false;render()}
+  }finally{checking=false;retryReceipt();render()}
  }
  function pause(){
   active=recovering=false;paused=!!position;
@@ -93,7 +98,7 @@ const broker=(()=>{
   pressButton(!holding,reason)
  }
  function controls(){
-  vboyWallet.controls(busy,checking);
+  vboyWallet.controls(busy,checking||!!pending?.signature);
   const ok=unlocked()&&vboyWallet.balances;
   const blocked=!ok||!asset||busy||pending||checking;
   if(blocked)$('play').disabled=true;
@@ -122,7 +127,9 @@ const broker=(()=>{
   $('buy').onclick=()=>buttonOrder(true);
   $('sell').onclick=()=>buttonOrder(false);
   asset=validMint(mint)&&mint!==market.assets[0].mint;
-  vboyWallet.bind(asset?mint:null,()=>{endRun();pause();render()},refreshOrders);
+  vboyWallet.bind(asset?mint:null,()=>{clearTimeout(receiptTimer);endRun();pause();render()},refreshOrders,()=>{
+   if(!busy&&!checking&&!pending?.signature){if(!active)syncInputs();render()}
+  });
   if(mint)coin=mint.slice(0,6);
   if(mint)$('practice').href='window-game/?mint='+encodeURIComponent(mint);
   if(mint&&!asset)message('Use a token mint. SOL is the payment asset.');
@@ -155,7 +162,7 @@ const broker=(()=>{
  }
  async function saleSize(balanceText,sol,lamports){
   if(rawHeld>0n){
-   check(raw(balanceText,decimals)>=rawHeld,'Wallet balance is smaller than the open position. Refresh the wallet.');
+   check(raw(balanceText,decimals)>=rawHeld,'Wallet balance is smaller than the open position.');
    return {quantity:rawHeld,roundQuantity:rawHeld}
   }
   if(manualPosition>0n){
@@ -216,7 +223,8 @@ const broker=(()=>{
   if(item.status==='failed'){
    pending=null;lastRejected=quote?.id;message('Transaction failed.');return
   }
-  check(item.status==='confirmed','Solana receipt unavailable. Refresh to resume.');
+  check(item.status==='confirmed','Solana receipt unavailable.');
+  p.received=true;
   const d=item.details;
   const change=d.tokenChanges.find(x=>x.symbol===mint)?.amount;
   const qty=Math.abs(Number(change)),flow=(Number(d.solChange)-Number(d.fee))*p.sol;
@@ -323,7 +331,7 @@ const broker=(()=>{
    if(!pending&&!direct)lastRejected=quote?.id;
    message(pending&&!pending.signature?'Submission status unknown. Check the wallet before starting another order.':e.message)
   }
-  finally{busy=false;render()}
+  finally{busy=false;retryReceipt();render()}
  }
  return {pressButton,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy||!!pending}}
 })();
