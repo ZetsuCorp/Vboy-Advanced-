@@ -212,7 +212,13 @@ const broker=(()=>{
  async function reconcile(){
   const p=pending;
   check(p?.signature,'Submission status unknown. Check the wallet before starting another order.');
-  const item=await vboyWallet.receipt(p.signature);
+  let item;
+  for(const delay of [0,2000,4000,8000,16000]){
+   if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+   if(!unlocked()||pending!==p)return;
+   try{item=await vboyWallet.receipt(p.signature);break}
+   catch(e){if(delay===16000||!unlocked()||!e.receiptUnavailable)throw e}
+  }
   if(item.status==='failed'){
    pending=null;lastRejected=quote?.id;message('Transaction failed.');return
   }
@@ -294,9 +300,8 @@ const broker=(()=>{
   busy=true;message('');render();
   try{
    const {q,usd,sol,roundQuantity,lamports}=await quoteOrder(buying);
-   check((direct||ready()&&freshTrade())&&unlocked(),direct?'Unlock the wallet to trade.':'Feed or wallet unavailable.');
-   if(!direct&&watching()){
-    check(run&&run.session===vboyWallet.session&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
+   if(!direct){
+    check(active&&watching()&&run&&run.session===vboyWallet.session&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
     check(q.slippagePercent===3,'Unexpected swap tolerance.');
     if(buying){
      const maximum=BigInt(q.maxWalletDebitLamports);
@@ -307,11 +312,6 @@ const broker=(()=>{
     else check(BigInt(q.minSolLamports)>BigInt(q.networkFeeLamports),'Sale minimum does not cover its network fee.');
    }
    check((direct||ready()&&freshTrade())&&unlocked()&&Date.now()<q.expiresAt,direct?'Quote or PIN expired. Request a new quote.':'Quote, feed or PIN expired.');
-   // A live candle may have changed while the wallet built the order.
-   if(!direct&&buying){
-    const bars=chartBars().slice(-5),current=bars.at(-1);
-    if(bars.length!==5||!(current.c<current.o)||bars.filter(b=>b.c<b.o).length<3)return;
-   }
    pending={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
    const response=await (buying?vboyWallet.buy:vboyWallet.sell)({action:buying?'buy-token':'sell-token',quote:{...q,usd}});
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response.signature||''),'No valid signature. Check wallet history.');
