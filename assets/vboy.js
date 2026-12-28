@@ -201,7 +201,8 @@ const broker=(()=>{
   check(buying?lamports>0n&&raw(b.SOL,9)>=lamports:quantity>0n,'Insufficient SOL or token balance.');
 
   const q=await (buying?vboyWallet.quote:vboyWallet.sell)(
-   buying?{action:'quote',mint,lamports:String(lamports)}:{action:'quote',mint,inputTokenRaw:String(quantity)});
+   buying?{action:'quote',venue,pool,mint,lamports:String(lamports)}:{action:'quote',venue,pool,mint,inputTokenRaw:String(quantity)});
+  check(q.pool===pool&&q.venue===venue,'Transaction does not match the chart pool.');
   const fields=buying?['expectedTokenRaw','solLimitLamports','maxWalletDebitLamports','accountRentLamports']:['inputTokenRaw','expectedSolLamports','minSolLamports'];
   check(q.wallet===owner&&q.token===mint&&q.mint===mint&&Number.isInteger(q.tokenDecimals)&&q.tokenDecimals>=0&&q.tokenDecimals<=255&&
    [...fields,'networkFeeLamports'].every(k=>uint(q[k]))&&typeof q.transaction==='string'&&q.transaction&&Number.isSafeInteger(q.expiresAt)&&/^[0-9a-f]{64}$/.test(q.approvalProof),'Invalid quote.');
