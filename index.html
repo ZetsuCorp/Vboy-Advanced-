@@ -59,7 +59,7 @@
 <div id="walletGrid" hidden>
 <section class="walletBalance"><h2>Wallet balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small></section>
 </div>
-<small id="walletStatus" role="status">Select your VBoy account in Phantom and unlock with your PIN.</small>
+<small id="walletStatus" role="status">Unlock with your VBoy PIN.</small>
 <details id="records" hidden><summary>Wallet history</summary><div id="walletLog"></div></details>
 </section>
 <form class="card" id="selectCoin">
@@ -118,13 +118,12 @@
 <div class="pair"><button type="button" disabled id="report">View / print report</button><button type="button" disabled id="csv">Export CSV</button></div><div class="scroll"><table><thead><tr><th>Round</th><th>Opening</th><th>Finish</th><th>Switches</th><th>Time</th><th>Net</th></tr></thead><tbody id="hist"></tbody></table></div></div>
 <details><summary>Watcher settings</summary><div class="fields">
 <label>Network fees from wallet receipts<input type="number" min="0" max="1" step=".01" hidden id="fee" value="0"></label></div>
-<small>CAPTURE tracks the high and low of the latest 25 trades. The window locks on a confirmed BUY and moves again after the position closes. In BUY mode, Goal shows BUY when at least three of the latest five chart candles are red. With the Watcher active, Phantom signs and submits each trade. Set the starting allocation in USD or SOL. Fees and rent can increase the debit above the starting amount. Wallet changes in SOL are valued in USD at quote time. Keep this tab open until the sale confirms. Refreshing clears the local position and leaves your tokens in the wallet.</small></details>
+<small>CAPTURE tracks the high and low of the latest 25 trades. The window locks on a confirmed BUY and moves again after the position closes. In BUY mode, Goal shows BUY when at least three of the latest five chart candles are red. This signal does not place an order. Set the starting allocation in USD or SOL. The next round uses the allocation plus the confirmed net SOL change. The first BUY quote sets the extra SOL limit for the run. Fees and rent can increase the debit above the starting amount. Wallet changes in SOL are valued in USD at quote time. Keep this tab open until the sale confirms. Refreshing clears the local position and leaves your tokens in the wallet.</small></details>
 <details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, using the latest available batch. Provider data may be delayed. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. After a feed gap, an unfinished game continues automatically on the first fresh swap. The watcher evaluates that price with the original entry. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
 <footer>THE WINDOW GAME &nbsp; / &nbsp; <span id="footPair"></span></footer></main>
 <script src="assets/vhouse-public-config.js"></script>
 <script src="assets/vhouse-auth.js"></script>
 <script src="assets/vhouse-market-data.js?v=sol1"></script>
-<script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.4/lib/index.iife.min.js" integrity="sha384-I45YF+S0YGWIolUyTksLk9TNtTqaDgZg8e6T1OoBoJvvFmphqYNIPZw3Kl0TkZNN" crossorigin="anonymous"></script>
-<script src="assets/wallet-controller.js?v=phantom1"></script>
-<script src="assets/vboy.js?v=phantom1"></script>
-<script src="assets/window.js?v=phantom1"></script></body></html>
+<script src="assets/wallet-controller.js?v=walletLink1"></script>
+<script src="assets/vboy.js?v=windowPins1"></script>
+<script src="assets/window.js?v=goalEntry2"></script></body></html>

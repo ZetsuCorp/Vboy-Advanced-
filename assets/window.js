@@ -916,7 +916,7 @@ function displayTurn(){
  panel.children[1].textContent=side==='SELL'?'— Currently holding.':'— Waiting to purchase.'
 }
 function render(){
- if(simulated||!broker.busy)displayTurn();
+ displayTurn();
  amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;
  $('extend').disabled=over||!validRounds(roundLimit+20);

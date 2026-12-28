@@ -7,26 +7,7 @@ const vboyWallet=(()=>{
  const wallet='vboy-advanced-wallet';
  let asset=null,balances=null,rate=0,onLock=()=>{},onRefresh=null;
  let token='',until=0,timer,version=0;
- const phantom=()=>window.phantom?.solana;
- const selected=()=>phantom()?.isConnected&&phantom().publicKey?.toString()===owner;
- const unlocked=()=>!!token&&until>Date.now()&&selected();
- async function send(q){
-  check(unlocked()&&q.wallet===owner,'Select the VBoy account in Phantom.');
-  const tx=window.solanaWeb3.VersionedTransaction.deserialize(Uint8Array.from(atob(q.transaction),c=>c.charCodeAt(0)));
-  check(tx.message.header.numRequiredSignatures===1&&tx.message.staticAccountKeys[0].toBase58()===owner,'Unexpected signing account.');
-  return phantom().signAndSendTransaction(tx);
- }
- async function receipt(signature){
-  const item=await call(wallet,{action:'phantom-receipt',signature,mint:asset});
-  check(item.signature===signature,'Receipt mismatch.');
-  if(item.status==='confirmed'){
-   const d=item.details;
-   check(d?.tokenDataAvailable&&d.postSOL!=null&&d.postToken!=null,'Incomplete Solana receipt.');
-   balances={SOL:d.postSOL,[asset]:d.postToken};
-   displayBalance()
-  }
-  return item
- }
+ const unlocked=()=>!!token&&until>Date.now();
  const message=(s)=>put('walletStatus',s);
  const check=(v,s)=>{if(!v)throw Error(s)};
  const dollars=value=>value.toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:Math.abs(value)<0.01?6:4});
@@ -40,6 +21,8 @@ const vboyWallet=(()=>{
    options.headers={'x-vboy-unlock':token}
   }
   const {data,error}=await auth.getClient().functions.invoke(name,options);
+  // Keep a submitted order's signature available for verification after re-unlock.
+  if(current!==version&&data?.signature&&(body.action==='buy-token'||body.action==='sell-token'))return {signature:data.signature};
   check(current===version, "Wallet locked.");
   if(error){let detail;try{detail=await error.context?.json()}catch{}
    throw Error(detail?.error||error.message)}
@@ -112,10 +95,6 @@ const vboyWallet=(()=>{
   if(!/^\d{4}[A-Z]$/.test(pin))return message('Enter four digits and one letter.');
   $('unlockBtn').disabled=true;message('Verifying PIN…');
   try{
-   const provider=phantom();
-   check(provider?.isPhantom&&window.solanaWeb3,'Open this page with Phantom enabled.');
-   await provider.connect();
-   check(selected(),'Select the VBoy account in Phantom: '+owner);
    const d=await call('vboy-lock',{pin});
    if(current!==version)return;
    check(d.unlock&&Number.isFinite(d.expiresAt)&&d.expiresAt>Date.now(),'Unlock unavailable.');
@@ -127,8 +106,6 @@ const vboyWallet=(()=>{
   finally{if(current===version)$('unlockBtn').disabled=false}
  };
 
- phantom()?.on('accountChanged',key=>{if(token&&key?.toString()!==owner)lock()});
- phantom()?.on('disconnect',()=>{if(token)lock()});
  $('lock').onclick=lock;
  $('refresh').onclick=refresh;
  $('records').ontoggle=()=>{
@@ -142,13 +119,14 @@ const vboyWallet=(()=>{
   get historyOpen(){return $('records').open},
   get balances(){return balances},get rate(){return rate},get session(){return version},
   bind(mint,locked,refreshOrders){asset=mint;onLock=locked;onRefresh=refreshOrders},
-  controls(busy,checking){
+  controls(busy,checking,pending){
    $('lock').disabled=busy;
    $('refresh').disabled=busy||checking;
-   $('refresh').textContent='Refresh'
+   $('refresh').textContent=pending?'Verify order':'Refresh'
   },
   quote:body=>call('vboy-advanced-quote',body),
-  send,receipt,
-  sell:body=>call('vboy-advanced-sale',body)
+  buy:body=>call(wallet,body),
+  sell:body=>call('vboy-advanced-sale',body),
+  verify:signature=>call(wallet,{action:'verify-token',signature})
  }
 })();
