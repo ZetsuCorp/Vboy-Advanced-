@@ -80,11 +80,10 @@ const broker=(()=>{
   let reason='';
   if(!holding){
    if(bars.length===5&&red>=3&&current.c<current.o)reason='Goal · red majority';
-  }else{
+  }else if(current&&current.c>current.o){
    const move=goalMove();
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
-   else if(green>=4&&current.c>current.o)reason='Goal · four or more green'
+   else if(green>=4)reason='Goal · four or more green'
   }
   return {reason,red,green}
  }
