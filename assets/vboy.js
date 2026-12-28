@@ -72,15 +72,13 @@ const broker=(()=>{
   active=recovering=false;paused=!!position;
  }
  let lastGoalTrade=null,lastRejected=null,buySecond=null,redSellSecond=null;
- function goalState(holding){
-  const bars=chartBars().slice(-5).filter(b=>!holding||b.t>buySecond);
+ function goalState(){
+  const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
   const red=bars.filter(b=>b.c<b.o).length;
   const green=bars.filter(b=>b.c>b.o).length;
   const current=bars.at(-1);
   let reason='';
-  if(!holding){
-   if(bars.length===5&&red>=3&&current.c<current.o)reason='Goal · red majority';
-  }else if(red>=4&&current.c<current.o){
+  if(red>=4&&current.c<current.o){
    if(redSellSecond===null&&active&&position&&run&&watching())redSellSecond=current.t;
   }else if(current&&current.c>current.o){
    const move=goalMove();
@@ -92,12 +90,14 @@ const broker=(()=>{
  }
  function runGoal(){
   const holding=rawHeld>0n;
-  const {reason,red,green}=goalState(holding);
+  let reason='';
   if(holding){
-   put('goalCounts',red+' red · '+green+' green');
+   const state=goalState();
+   reason=state.reason;
+   put('goalCounts',state.red+' red · '+state.green+' green');
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
-  }else if($('goalSignal').textContent!=='BUY')return;
+  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
   if(!reason||!active||!position||!run||!watching()||busy||checking||
      !quote||lastRejected===quote.id||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
@@ -128,6 +128,7 @@ const broker=(()=>{
   if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
   if(!busy&&!pending&&!checking){
+   if(rawHeld===0n)displayTurn();
    runGoal();
    if(busy)controls()
   }
@@ -331,8 +332,8 @@ const broker=(()=>{
     check(buying?lamports>0n&&lamports<=availableSOL:quantity>0n&&raw(b[mint],decimals)>=quantity,'Insufficient SOL or token balance.');
     if(run.buy.pool!==pool||run.buy.venue!==venue)prepareOrders();
     const order={...(buying?run.buy:run.sell),availableSOL:String(availableSOL)};
-    // Recheck the chart synchronously before sending an automatic order.
-    if(buying===(rawHeld>0n)||!reason||goalState(!buying).reason!==reason)return;
+    if(buying===(rawHeld>0n)||!reason)return;
+    if(buying?$('goalSignal').textContent!=='BUY':goalState().reason!==reason)return;
     pending={buying,reason,vote,sol,direct,roundQuantity:quantity,inputLamports:String(lamports),saleQuantity:quantity,decimals,rent:0};
     const submitted=buying
      ?vboyWallet.buy({...order,lamports:String(lamports)})
