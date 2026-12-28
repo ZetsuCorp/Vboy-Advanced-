@@ -25,7 +25,10 @@ const vboyWallet=(()=>{
   if(current!==version&&data?.signature&&(body.action==='buy-token'||body.action==='sell-token'))return {signature:data.signature};
   check(current===version, "Wallet locked.");
   if(error){let detail;try{detail=await error.context?.json()}catch{}
-   throw Error(detail?.error||error.message)}
+   const failure=Error(detail?.error||error.message);
+   // Only explicit wallet rejections can release an order without a signature.
+   failure.rejected=detail?.submitted===false||!!detail?.error&&[400,401,403,409].includes(error.context?.status);
+   throw failure}
   check(data&&!data.error,data?.error||'No response from VBoy.');return data
  }
 
@@ -54,6 +57,17 @@ const vboyWallet=(()=>{
   balances=data.balances;
   displayBalance();
   return balances
+ }
+ async function receipt(signature){
+  const item=await call(wallet,{action:'order-receipt',signature,mint:asset});
+  check(item.signature===signature,'Receipt mismatch.');
+  if(item.status==='confirmed'){
+   const d=item.details;
+   check(d?.tokenDataAvailable&&d.postSOL!=null&&d.postToken!=null,'Incomplete Solana receipt.');
+   balances={SOL:d.postSOL,[asset]:d.postToken};
+   displayBalance()
+  }
+  return item
  }
  async function refresh(){
   const current=version;
@@ -119,14 +133,13 @@ const vboyWallet=(()=>{
   get historyOpen(){return $('records').open},
   get balances(){return balances},get rate(){return rate},get session(){return version},
   bind(mint,locked,refreshOrders){asset=mint;onLock=locked;onRefresh=refreshOrders},
-  controls(busy,checking,pending){
+  controls(busy,checking){
    $('lock').disabled=busy;
    $('refresh').disabled=busy||checking;
-   $('refresh').textContent=pending?'Verify order':'Refresh'
   },
   quote:body=>call('vboy-advanced-quote',body),
   buy:body=>call(wallet,body),
   sell:body=>call('vboy-advanced-sale',body),
-  verify:signature=>call(wallet,{action:'verify-token',signature})
+  receipt
  }
 })();
