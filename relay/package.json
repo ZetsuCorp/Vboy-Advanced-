@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "scripts": {
+    "start": "node relay.mjs"
+  },
+  "dependencies": {
+    "@triton-one/yellowstone-grpc": "10.1.0",
+    "bs58": "6.0.0",
+    "ws": "8.23.4"
+  }
+}
