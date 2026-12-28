@@ -92,12 +92,15 @@ const broker=(()=>{
  }
  function runGoal(){
   const holding=rawHeld>0n;
-  const {reason,red,green}=goalState(holding);
+  let reason='';
   if(holding){
+   const state=goalState(true);
+   const {red,green}=state;
+   reason=state.reason;
    put('goalCounts',red+' red · '+green+' green');
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
-  }else if($('goalSignal').textContent!=='BUY')return;
+  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
   if(!reason||!active||!position||!run||!watching()||busy||checking||
      !quote||lastRejected===quote.id||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
