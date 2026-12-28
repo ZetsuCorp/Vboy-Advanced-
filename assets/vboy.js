@@ -71,7 +71,7 @@ const broker=(()=>{
  function pause(){
   active=recovering=false;paused=!!position;
  }
- let lastGoalTrade=null,lastRejected=null,buySecond=null;
+ let lastGoalTrade=null,lastRejected=null,buySecond=null,redSellSecond=null;
  function goalState(holding){
   const bars=chartBars().slice(-5).filter(b=>!holding||b.t>buySecond);
   const red=bars.filter(b=>b.c<b.o).length;
@@ -80,10 +80,13 @@ const broker=(()=>{
   let reason='';
   if(!holding){
    if(bars.length===5&&red>=3&&current.c<current.o)reason='Goal · red majority';
+  }else if(red>=4&&current.c<current.o){
+   if(redSellSecond===null&&active&&position&&run&&watching())redSellSecond=current.t;
   }else if(current&&current.c>current.o){
    const move=goalMove();
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-   else if(green>=4)reason='Goal · four or more green'
+   else if(green>=4)reason='Goal · four or more green';
+   else if(redSellSecond!==null&&current.t>redSellSecond)reason='Goal · four or more red'
   }
   return {reason,red,green}
  }
@@ -290,6 +293,7 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
    }
   }
+  redSellSecond=null;
   buySecond=p.buying?Math.floor(fillTime/1000):null;
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   if(p.buying)allocation=BigInt(p.inputLamports);
