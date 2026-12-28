@@ -743,7 +743,9 @@ function confirmedSale(reason,vote,fill){
  rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;updateCapture();
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
- begin();note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
+ if(!simulated&&active&&watching())startObservedRound();
+ else begin();
+ note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 function startObservedRound(){
  if(!active||position||!ready()||over)return;
