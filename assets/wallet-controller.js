@@ -34,13 +34,13 @@ const vboyWallet=(()=>{
 
  function show(open){
   $('unlock').hidden=open;
-  for(const id of ['lock','records','walletGrid'])$(id).hidden=!open
+  for(const id of ['refresh','lock','records','walletGrid'])$(id).hidden=!open
  }
  function lock(){
-  stopLive();balances=null;rate=0;
+  balances=null;rate=0;
   version++;clearTimeout(timer);token='';until=0;
   $('pin').value='';$('records').open=false;
-  $('unlockBtn').disabled=false;
+  $('unlockBtn').disabled=$('refresh').disabled=false;
   for(const id of ['funds','walletLog','walletSOL','walletUSD'])put(id,'');
   show(false);message('Wallet locked.');onLock()
  }
@@ -50,14 +50,10 @@ const vboyWallet=(()=>{
   put('walletSOL',balances.SOL+' SOL');
   put('walletUSD',rate>0?'≈ '+dollars(Number(balances.SOL)*rate):'USD unavailable')
  }
- let trading=false,revision=0,stopLive=()=>{},onUpdate=()=>{};
- async function balance(background=false){
-  const start=revision;
+ async function balance(){
   const data=await call(wallet,{action:'evaluate',mint:asset});
   const keys=asset?['SOL',asset]:['SOL'];
   check(unlocked()&&data.address===owner&&keys.every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
-  if(background&&(start!==revision||trading))return;
-  revision++;
   balances=data.balances;
   displayBalance();
   return balances
@@ -68,82 +64,10 @@ const vboyWallet=(()=>{
   if(item.status==='confirmed'){
    const d=item.details;
    check(d?.tokenDataAvailable&&d.postSOL!=null&&d.postToken!=null,'Incomplete Solana receipt.');
-   revision++;balances={SOL:d.postSOL,[asset]:d.postToken};
-   displayBalance();if($('records').open)history().catch(()=>{})
+   balances={SOL:d.postSOL,[asset]:d.postToken};
+   displayBalance()
   }
   return item
- }
- // Notifications only trigger a read through the authorized wallet.
- function startLive(){
-  stopLive();
-  const session=version;
-  let socket,reconnect,queued,reading=false,again=false,pricing=false,connected=false,stopped=false;
-  const live=()=>!stopped&&session===version&&unlocked();
-  function queue(){
-   if(!live()||queued)return;
-   queued=setTimeout(()=>{queued=null;read()},100)
-  }
-  async function read(){
-   if(!live())return;
-   if(trading){if(!queued)queued=setTimeout(()=>{queued=null;read()},1000);return}
-   if(reading){again=true;return}
-   reading=true;
-   try{
-    const old=balances;
-    const next=await balance(true);
-    if(!live())return;
-    if(!next){queue();return}
-    onUpdate();
-    if($('records').open&&(old?.SOL!==next.SOL||old?.[asset]!==next[asset]))history().catch(()=>{})
-   }catch(e){if(live()&&!balances)message(e.message)}
-   finally{reading=false;if(again){again=false;queue()}}
-  }
-  async function price(){
-   if(!live()||pricing||trading)return;
-   pricing=true;
-   try{
-    const value=await window.VHouseMarketData.solPrice();
-    if(live()&&!trading&&Number.isFinite(value)&&value>0){
-     rate=value;displayBalance();onUpdate()
-    }
-   }catch{}finally{pricing=false}
-  }
-  function connect(){
-   if(!live())return;
-   let ws;
-   try{ws=socket=new WebSocket('wss://solana-rpc.publicnode.com')}
-   catch{reconnect=setTimeout(connect,5000);return}
-   const subs=new Set();
-   ws.onopen=()=>{
-    if(!live())return ws.close();
-    const subscribe=(id,method,key,extra={})=>ws.send(JSON.stringify({jsonrpc:'2.0',id,method,
-     params:[key,{commitment:'confirmed',encoding:'base64',...extra}]}));
-    subscribe(1,'accountSubscribe',owner);
-    if(asset){
-     const filters=[{memcmp:{offset:0,bytes:asset}},{memcmp:{offset:32,bytes:owner}}];
-     subscribe(2,'programSubscribe','TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',{filters});
-     subscribe(3,'programSubscribe','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',{filters})
-    }
-   };
-   ws.onmessage=({data})=>{
-    if(!live()||ws!==socket)return;
-    let m;try{m=JSON.parse(data)}catch{return}
-    if(m.id&&Number.isInteger(m.result)){
-     subs.add(m.result);connected=subs.size===(asset?3:1);queue()
-    }else if(subs.has(m.params?.subscription))queue()
-   };
-   ws.onerror=()=>ws.close();
-   ws.onclose=()=>{connected=false;if(live())reconnect=setTimeout(connect,3000)}
-  }
-  const wake=()=>{if(!document.hidden){queue();price()}};
-  const fallback=setInterval(()=>{if(!connected||!balances)queue();if(!rate)price()},5000);
-  const sync=setInterval(()=>{if(connected)queue();price()},15000);
-  document.addEventListener('visibilitychange',wake);
-  stopLive=()=>{
-   stopped=true;clearInterval(sync);clearInterval(fallback);clearTimeout(reconnect);clearTimeout(queued);
-   document.removeEventListener('visibilitychange',wake);socket?.close()
-  };
-  connect()
  }
  async function refresh(){
   const current=version;
@@ -191,12 +115,13 @@ const vboyWallet=(()=>{
    clearTimeout(timer);
    token=d.unlock;until=d.expiresAt;
    timer=setTimeout(lock,until-Date.now());
-   show(true);await refresh();if(current===version&&unlocked())startLive()
+   show(true);await refresh()
   }catch(e){if(current===version)message(e.message)}
   finally{if(current===version)$('unlockBtn').disabled=false}
  };
 
  $('lock').onclick=lock;
+ $('refresh').onclick=refresh;
  $('records').ontoggle=()=>{
   const current=version;
   if($('records').open)history().catch(e=>{if(current===version)put('walletLog',e.message)})
@@ -207,10 +132,10 @@ const vboyWallet=(()=>{
   owner,unlocked,message,balance,history,reload,
   get historyOpen(){return $('records').open},
   get balances(){return balances},get rate(){return rate},get session(){return version},
-  bind(mint,locked,refreshOrders,updated){onUpdate=updated;asset=mint;onLock=locked;onRefresh=refreshOrders},
+  bind(mint,locked,refreshOrders){asset=mint;onLock=locked;onRefresh=refreshOrders},
   controls(busy,checking){
    $('lock').disabled=busy;
-   trading=busy||checking;
+   $('refresh').disabled=busy||checking;
   },
   quote:body=>call('vboy-advanced-quote',body),
   buy:body=>call(wallet,body),
