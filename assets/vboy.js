@@ -280,7 +280,7 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
    }
   }
-  buySecond=p.buying?(item.blockTime||Math.floor(quote.time/1000)):null;
+  buySecond=p.buying?Math.floor(p.quoteTime/1000):null;
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   if(p.buying)allocation=BigInt(p.inputLamports);
   allocation+=(p.buying?-changeLamports:changeLamports)-feeLamports;
@@ -317,7 +317,7 @@ const broker=(()=>{
     check(buying?lamports>0n&&lamports<=availableSOL:quantity>0n&&raw(b[mint],decimals)>=quantity,'Insufficient SOL or token balance.');
     if(run.buy.pool!==pool||run.buy.venue!==venue)prepareOrders();
     const order={...(buying?run.buy:run.sell),availableSOL:String(availableSOL)};
-    pending={buying,reason,vote,sol,direct,roundQuantity:quantity,inputLamports:String(lamports),saleQuantity:quantity,decimals,rent:0};
+    pending={buying,reason,vote,sol,direct,quoteTime:quote.time,roundQuantity:quantity,inputLamports:String(lamports),saleQuantity:quantity,decimals,rent:0};
     const submitted=buying
      ?vboyWallet.buy({...order,lamports:String(lamports)})
      :vboyWallet.sell({...order,inputTokenRaw:String(quantity),decimals});
