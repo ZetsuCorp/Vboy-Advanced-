@@ -13,7 +13,9 @@ const vboyWallet=(()=>{
  const dollars=value=>value.toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:Math.abs(value)<0.01?6:4});
  async function call(name,body){
   const current=version;
-  const auth=window.VHouseAuth;await auth.ready;
+  const auth=window.VHouseAuth;
+  // The unlock request already awaited initialization for this session.
+  if(!body.goal||!unlocked())await auth.ready;
   check(current===version, "Wallet locked.");
   const options={body};
   if(name!=='vboy-lock'){

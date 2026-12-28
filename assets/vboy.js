@@ -116,7 +116,10 @@ const broker=(()=>{
   }
   if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
-  if(!busy&&!pending&&!checking)runGoal()
+  if(!busy&&!pending&&!checking){
+   runGoal();
+   if(busy)controls()
+  }
  }
  function init(){
   $('buy').onclick=()=>buttonOrder(true);
@@ -134,11 +137,16 @@ const broker=(()=>{
   };
   window.addEventListener('beforeunload',e=>{if(units||busy||pending){e.preventDefault();e.returnValue=''}});
  }
+ function prepareOrders(){
+  const market={goal:true,venue,pool,mint};
+  run.buy={...market,action:'buy-token'};
+  run.sell={...market,action:'sell-token'}
+ }
  function startRun(){
   if(busy||checking||pending||!asset||!unlocked()||!vboyWallet.balances||!canPlay())return false;
   if(!position)allocation=entered();
   if(!watching())return true;
-  if(!run)run={limit:roundLimit,mint,session:vboyWallet.session};
+  if(!run){run={limit:roundLimit,mint,session:vboyWallet.session};prepareOrders()}
   return run.session===vboyWallet.session&&run.mint===mint&&run.limit===roundLimit
  }
  // Open rounds sell their confirmed quantity.
@@ -297,7 +305,7 @@ const broker=(()=>{
   const {reason,vote}=signal||{reason:'Manual',vote:null};
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  busy=true;message('');render();
+  busy=true;message('');if(direct)render();
   try{
    let response;
    if(!direct){
@@ -307,11 +315,13 @@ const broker=(()=>{
     const availableSOL=raw(b.SOL,9);
     const quantity=buying?0n:rawHeld;
     check(buying?lamports>0n&&lamports<=availableSOL:quantity>0n&&raw(b[mint],decimals)>=quantity,'Insufficient SOL or token balance.');
-    const order={goal:true,venue,pool,mint,availableSOL:String(availableSOL)};
+    if(run.buy.pool!==pool||run.buy.venue!==venue)prepareOrders();
+    const order={...(buying?run.buy:run.sell),availableSOL:String(availableSOL)};
     pending={buying,reason,vote,sol,direct,roundQuantity:quantity,inputLamports:String(lamports),saleQuantity:quantity,decimals,rent:0};
-    response=buying
-     ?await vboyWallet.buy({...order,action:'buy-token',lamports:String(lamports)})
-     :await vboyWallet.sell({...order,action:'sell-token',inputTokenRaw:String(quantity),decimals});
+    const submitted=buying
+     ?vboyWallet.buy({...order,lamports:String(lamports)})
+     :vboyWallet.sell({...order,inputTokenRaw:String(quantity),decimals});
+    response=await submitted;
     pending.decimals=response.tokenDecimals;
     pending.rent=buying?Number(response.accountRentLamports)/1e9*sol:0;
    }else{
