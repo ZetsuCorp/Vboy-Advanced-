@@ -72,12 +72,9 @@ const broker=(()=>{
   active=recovering=false;paused=!!position;
  }
  let lastGoalTrade=null,failedQuote=null;
- function protectEntry(q,sol){
+ function protectEntry(){
   const last=chartFills.at(-1);
-  if(!last?.buy||!(price>=last.price))return true;
-  if(!q)return false;
-  const qty=Number(q.inputTokenRaw)/10**q.tokenDecimals;
-  return Number(q.minSolLamports)/1e9*sol/qty<last.price
+  return !last?.buy||!(price>=last.price)
  }
  function runGoal(){
   const holding=dispatched?.buying??(rawHeld>0n);
@@ -250,7 +247,7 @@ const broker=(()=>{
    const {q,usd,sol,roundQuantity}=await requestQuote;
    if(decision){
     check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
-    if(!buying&&protectEntry(q,sol)){
+    if(!buying&&protectEntry()){
      dispatched=null;
      failedQuote=quote?.id;
      return
