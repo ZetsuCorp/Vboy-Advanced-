@@ -609,6 +609,37 @@ function exportReport(csv){
 }
 $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
+// DIRECTION measures arrival gaps because block timestamps can share a second.
+const directionPanel=simulated?null:$('directionVoter');
+let directionLast=null,directionCount=0,directionAverage=0,directionTimer;
+function directionEnabled(){
+ return active&&watching()&&!units&&!chartFills.at(-1)?.buy
+}
+function clearDirection(){
+ clearTimeout(directionTimer);
+ directionLast=null;directionCount=directionAverage=0;
+ directionPanel.classList.remove('lit');
+ put('directionAverage','—');put('directionLeft','—');put('directionSignal','')
+}
+function showDirection(){
+ clearTimeout(directionTimer);
+ if(!directionEnabled())return clearDirection();
+ const remaining=directionAverage-1000-(performance.now()-directionLast);
+ const buy=remaining<=0;
+ directionPanel.classList.toggle('lit',buy);
+ put('directionSignal',buy?'BUY':'');
+ put('directionLeft',(Math.max(0,Math.ceil(remaining))/1000).toFixed(3)+'s');
+ if(!buy)directionTimer=setTimeout(showDirection,Math.min(50,Math.ceil(remaining)))
+}
+function directionTrade(){
+ if(!directionEnabled())return clearDirection();
+ const now=performance.now(),last=directionLast;
+ directionLast=now;
+ if(last===null)return;
+ directionAverage+=(now-last-directionAverage)/++directionCount;
+ put('directionAverage',(directionAverage/1000).toFixed(3)+'s');
+ showDirection()
+}
 // Real Goal is display-only. Repeated swaps update the same one-second candle.
 let goalCounter=null;
 function showRedGap(samples){
@@ -648,6 +679,7 @@ function countGoalCandle(bar,swapTime){
  showRedGap(samples)
 }
 function reset(){
+ if(directionPanel)clearDirection();
  if(!simulated){goalCounter=null;put('goalCounts','');showRedGap([])}
  chartFills.length=0;
  firstMovePrice=0;
@@ -711,6 +743,7 @@ function quoteInterrupted(error){
  return active
 }
 function accept(q){
+ if(directionPanel)directionTrade();
  const m=Math.sign(q.p-quote.p);
  tape.push(q);prune(q.time);quote=q;
  const data=chartData();
@@ -1118,6 +1151,7 @@ function displayTurn(){
  panel.children[1].textContent=side==='SELL'?'— Currently holding.':'— Waiting to purchase.'
 }
 function render(){
+ if(directionPanel&&directionLast!==null&&!directionEnabled())clearDirection();
  if(simulated||!broker.busy)displayTurn();
  amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;
