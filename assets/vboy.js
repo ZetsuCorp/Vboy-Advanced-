@@ -1,7 +1,7 @@
 'use strict';
 // Trading controller. The standalone wallet session is private.
 const broker=(()=>{
- const {owner,unlocked}=vboyWallet;
+ const {unlocked}=vboyWallet;
  const market=window.VHouseMarketData;
  let asset,busy=false,rawHeld=0n,checking=false;
  let solEntry=false;
@@ -77,7 +77,7 @@ const broker=(()=>{
   pressButton(buying,reason)
  }
  function runGoal(){
-  runWatcherGoal(rawHeld,buySecond,run,busy,checking,lastGoalTrade,dispatchGoal)
+  runWatcherGoal(rawHeld,buySecond,run,busy||vboyWallet.pending,checking,lastGoalTrade,dispatchGoal)
  }
  function controls(){
   vboyWallet.controls(busy,checking);
@@ -88,7 +88,7 @@ const broker=(()=>{
   $('buy').disabled=!!blocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked||!/[1-9]/.test(vboyWallet.balances[mint]);
   displayTurn();
-  if(!vboyWallet.pending&&(!quote||failedQuote!==quote.id))runGoal();
+  if(!quote||failedQuote!==quote.id)runGoal();
   put('stake',ok&&asset?vboyWallet.balances[mint]+' '+coin:'—');
   $('reset').disabled=!!(busy||vboyWallet.pending||units);
   $('coin').disabled=!!(busy||vboyWallet.pending||units);
@@ -132,7 +132,7 @@ const broker=(()=>{
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- async function quoteOrder(buying,direct){
+ async function sendOrder(buying,direct){
   const lamports=buying?entered():0n;
   // Confirmed receipts populate balances with the full post-trade token balance.
   const b=buying||!direct?vboyWallet.balances:await vboyWallet.balance(),sol=vboyWallet.rate;
@@ -150,18 +150,15 @@ const broker=(()=>{
   const roundQuantity=buying?0n:(quantity<rawHeld?quantity:rawHeld);
   check(buying?lamports>0n:quantity>0n,'Insufficient SOL or token balance.');
 
-  const q=await (buying?vboyWallet.quote:vboyWallet.sell)(
-   buying?{action:'quote',venue,pool,mint,lamports:String(lamports)}:{action:'quote',venue,pool,mint,inputTokenRaw:String(quantity)});
-  check(q.pool===pool&&q.venue===venue,'Transaction does not match the chart pool.');
-  const fields=buying?['expectedTokenRaw','solLimitLamports','maxWalletDebitLamports','accountRentLamports']:['inputTokenRaw','expectedSolLamports','minSolLamports'];
-  check(q.wallet===owner&&q.token===mint&&q.mint===mint&&Number.isInteger(q.tokenDecimals)&&q.tokenDecimals>=0&&q.tokenDecimals<=255&&
-   [...fields,'networkFeeLamports'].every(k=>uint(q[k]))&&typeof q.transaction==='string'&&q.transaction&&Number.isSafeInteger(q.expiresAt)&&/^[0-9a-f]{64}$/.test(q.approvalProof),'Invalid quote.');
-  check(q.expiresAt>Date.now(),'Quote expired.');
-  check(raw(b.SOL,9)>=BigInt(buying?q.maxWalletDebitLamports:q.networkFeeLamports),'Insufficient SOL including fees and account rent.');
-  if(buying)check(q.inputLamports===String(lamports)&&BigInt(q.expectedTokenRaw)>0n,'Purchase size mismatch.');
-  else check(q.tokenDecimals===mintDecimals&&BigInt(q.inputTokenRaw)===quantity&&raw(b[mint],q.tokenDecimals)>=quantity&&BigInt(q.minSolLamports)>0n,'Sale size differs from the requested balance.');
-  const usd=String(buying?Number(lamports)/1e9*sol:Number(q.expectedSolLamports)/1e9*sol);
-  return {q,usd,sol,roundQuantity,lamports}
+  if(!direct){
+   check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
+   check(ready(),'Chart unavailable.');
+  }
+  const params={goal:true,fast:true,venue,pool,mint,availableSOL:String(raw(b.SOL,9))};
+  const response=await (buying?vboyWallet.buy:vboyWallet.sell)(buying?
+   {...params,action:'buy-token',lamports:String(lamports)}:
+   {...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals});
+  return {response,sol,roundQuantity,quantity,lamports}
  }
  function walletResult(p,result){
   try{
@@ -192,7 +189,7 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**p.decimals
    }
   }
-  buySecond=p.buying?Math.floor((quote?.time??fillTime)/1000):null;
+  buySecond=p.buying?Math.floor((fillTime??quote.time)/1000):null;
   rawHeld=p.buying?count:0n;
   recordWalletFill(p.buying,p.buying?changeLamports+feeLamports:changeLamports-feeLamports,gameFlow,p.sol);
   const fill={qty,fee,cost:-flow,proceeds:gameFlow,signature:p.signature,tradePrice:(-flow-fee-p.rent)/qty};
@@ -224,22 +221,16 @@ const broker=(()=>{
   busy=true;
   message('');
   try{
-   let response,orderInfo;
-   const requestQuote=quoteOrder(buying,direct);
+   const request=sendOrder(buying,direct);
    controls();
-   const {q,usd,sol,roundQuantity}=await requestQuote;
-   if(decision){
-    check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
-    check(ready(),'Chart unavailable.');
-   }
-   check(unlocked()&&Date.now()<q.expiresAt,'Quote or PIN expired. Request a new quote.');
-   orderInfo={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
-   response=await (buying?vboyWallet.buy:vboyWallet.sell)({action:buying?'buy-token':'sell-token',quote:{...q,usd}});
+   const {response,sol,roundQuantity,quantity,lamports}=await request;
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
-   vboyWallet.trackOrder({...orderInfo,signature:response.signature},walletResult)
+   const rent=buying?Number(response.accountRentLamports)/1e9*sol:0;
+   vboyWallet.trackOrder({buying,reason,vote,sol,direct,roundQuantity,inputLamports:String(lamports),
+    saleQuantity:quantity,decimals:response.tokenDecimals,rent,signature:response.signature},walletResult)
   }catch(e){
    if(!vboyWallet.pending){if(decision){if(buying)updateCapture();failedQuote=quote?.id}}
-   if(decision&&!vboyWallet.pending&&!quoteInterrupted(e)){pause();endRun()}
+   if(decision&&!vboyWallet.pending&&(e.uncertain||!quoteInterrupted(e))){pause();endRun()}
    message(e.message)
   }
   finally{busy=false;render()}

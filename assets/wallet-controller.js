@@ -22,12 +22,16 @@ const vboyWallet=(()=>{
    check(unlocked(),'Unlock VBoy to continue.');
    options.headers={'x-vboy-unlock':token}
   }
-  const {data,error}=await auth.getClient().functions.invoke(name,options);
+  let answer;
+  try{answer=await auth.getClient().functions.invoke(name,options)}
+  catch(e){if(body.goal)e.uncertain=true;throw e}
+  const {data,error}=answer;
   // Keep a submitted order's signature available for verification after re-unlock.
   if(current!==version&&data?.signature&&(body.action==='buy-token'||body.action==='sell-token'))return {signature:data.signature,tokenDecimals:data.tokenDecimals,accountRentLamports:data.accountRentLamports};
   check(current===version, "Wallet locked.");
   if(error){let detail;try{detail=await error.context?.json()}catch{}
    const failure=Error(detail?.error||error.message);
+   if(body.goal&&detail?.submitted!==false)failure.uncertain=true;
    throw failure}
   check(data&&!data.error,data?.error||'No response from VBoy.');return data
  }
@@ -77,10 +81,11 @@ const vboyWallet=(()=>{
   clearTimeout(task.timer);
   task.reading=true;
   const p=task.order;
-  let result;
+  let result,waiting=false;
   try{
-   const item=await call(wallet,{action:'order-receipt',signature:p.signature,mint:task.mint});
+   const item=await call(wallet,{action:'order-receipt',fast:true,signature:p.signature,mint:task.mint});
    check(item.signature===p.signature&&task.mint===asset,'Receipt mismatch.');
+   waiting=item.status==='pending';
    if(item.status==='failed'){
     result={failed:true}
    }else if(item.status==='confirmed'){
@@ -106,7 +111,7 @@ const vboyWallet=(()=>{
   if(task!==pending)return;
   if(!result){
    if(unlocked()){
-    task.delay=Math.min(16000,(task.delay||1000)*2);
+    task.delay=waiting?400:Math.min(4000,Math.max(500,task.delay*2));
     task.timer=setTimeout(pollReceipt,task.delay)
    }
    return
@@ -182,7 +187,6 @@ const vboyWallet=(()=>{
    $('lock').disabled=busy;
    $('refresh').disabled=busy||checking;
   },
-  quote:body=>call('vboy-advanced-quote',body),
   buy:body=>call(wallet,body),
   sell:body=>call('vboy-advanced-sale',body),
   trackOrder,pollReceipt,get pending(){return !!pending}
