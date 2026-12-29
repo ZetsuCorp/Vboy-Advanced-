@@ -683,7 +683,7 @@ function begin(){
  const openBuy=pick===1;pick=0;note='Round '+(rows.length+1)+' opened '+(dir===1?'BUY at $':'in USD at $')+fmt(entry);if(openBuy)enterRide('Manual')
 }
 function enterRide(reason,vote=null){
- if(!active||!position||units||!ready()||!freshTrade())return;
+ if(!simulated||!active||!position||units||!ready()||!freshTrade())return;
  broker.pressButton(true,reason,vote)
 }
 function confirmedBuy(reason,fill){
@@ -1030,38 +1030,18 @@ function goalMove(){
  const reference=chartFills.at(-1)?.price||entry||firstMovePrice;
  return (price-reference)/reference*100
 }
-// Only the uninterrupted run ending at the latest chart candle counts.
-function goalRun(bars,after=-Infinity){
- const last=bars.at(-1);
- let red=0,green=0;
- for(let i=bars.length-1;i>=0&&bars[i].t>after;i--){
-  const b=bars[i];
-  if(last.c>last.o&&b.c>b.o)green++;
-  else if(last.c<last.o&&b.c<b.o)red++;
-  else break
- }
- // Count the same move once. Only credit movement in the current run's direction.
- const move=goalMove();
- const steps=move===null?0:Math.floor((Math.abs(move)+1e-12)/0.50);
- const movement=(green&&move>0)||(red&&move<0)?steps:0;
- const signal=red===3||green===3||movement>=3;
- return {red:red?Math.max(red,movement):0,green:green?Math.max(green,movement):0,signal,move,movement}
-}
 function displayGoal(holding){
- const bars=simulated?chartBars().slice(-5):chartBars();
- const {red,green,signal}=simulated?{
-  red:bars.filter(b=>b.c<b.o).length,
-  green:bars.filter(b=>b.c>b.o).length
- }:goalRun(bars);
+ const bars=chartBars().slice(-5);
+ const red=bars.filter(b=>b.c<b.o).length,green=bars.filter(b=>b.c>b.o).length;
  const current=bars.at(-1);
- const buy=!holding&&(simulated?bars.length===5&&red>=3&&current.c<current.o:red>0&&signal);
+ const buy=!holding&&bars.length===5&&red>=3&&current.c<current.o;
  $('goalCounts').textContent=bars.length?red+' red · '+green+' green':'';
  $('goalSignal').textContent=buy?'BUY':'';
  $('goalVoter').className=buy?'lit':''
 }
 function displayTurn(){
  const holding=units>0||chartFills.at(-1)?.buy;
- displayGoal(holding);
+ if(simulated)displayGoal(holding);
  const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
  panel.dataset.side=side;

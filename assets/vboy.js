@@ -41,10 +41,10 @@ const broker=(()=>{
    game.closedUSD+=stake;
   }
  }
- function clearAllocation(){lastGoalTrade=null;endRun();game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
+ function clearAllocation(){endRun();game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  let run=null;
  function endRun(){run=null}
- function mode(){return watching()?'Live SOL · automatic trades':'Manual'}
+ function mode(){return watching()?'Live SOL · manual trades':'Manual'}
  function extendRun(){
   if(!run)return true;
   run.limit=roundLimit+20;
@@ -70,31 +70,6 @@ const broker=(()=>{
  }
  function pause(){
   active=recovering=false;paused=!!position;
- }
- let lastGoalTrade=null,buySecond=null;
- function goalState(holding=true){
-  const {red,green,signal,move,movement}=goalRun(chartBars(),holding?buySecond:-Infinity);
-  let reason='';
-  if(signal&&(holding?green:red)){
-   reason=movement>=3?'Goal · LAST MOVE '+pct(move):
-    holding?'Goal · three consecutive green':'Goal · three consecutive red';
-  }
-  return {reason,red,green}
- }
- function runGoal(){
-  const holding=rawHeld>0n;
-  let reason='';
-  if(holding){
-   const state=goalState();
-   reason=state.reason;
-   put('goalCounts',state.red+' red · '+state.green+' green');
-   put('goalSignal',reason?'SELL':'SELL MODE');
-   $('goalVoter').className=reason?'lit':''
-  }else if($('goalSignal').textContent==='BUY')reason=goalState(false).reason;
-  if(!reason||!active||!position||!run||!watching()||busy||checking||
-     !quote||lastGoalTrade===quote.id||rows.length>=run.limit)return;
-  lastGoalTrade=quote.id;
-  pressButton(!holding,reason)
  }
  function controls(){
   vboyWallet.controls(busy,checking);
@@ -122,8 +97,6 @@ const broker=(()=>{
 
   if(!busy&&!pending&&!checking){
    if(rawHeld===0n)displayTurn();
-   runGoal();
-   if(busy)controls()
   }
  }
  function init(){
@@ -142,16 +115,11 @@ const broker=(()=>{
   };
   window.addEventListener('beforeunload',e=>{if(units||busy||pending){e.preventDefault();e.returnValue=''}});
  }
- function prepareOrders(){
-  const market={goal:true,venue,pool,mint};
-  run.buy={...market,action:'buy-token'};
-  run.sell={...market,action:'sell-token'}
- }
  function startRun(){
   if(busy||checking||pending||!asset||!unlocked()||!vboyWallet.balances||!canPlay())return false;
   if(!position)allocation=entered();
   if(!watching())return true;
-  if(!run){run={limit:roundLimit,mint,session:vboyWallet.session};prepareOrders()}
+  if(!run){run={limit:roundLimit,mint,session:vboyWallet.session}}
   return run.session===vboyWallet.session&&run.mint===mint&&run.limit===roundLimit
  }
  // Open rounds sell their confirmed quantity.
@@ -193,14 +161,6 @@ const broker=(()=>{
   check(quantity>0n,'Trade Value is below one token unit.');
   check(quantity<=available,'Trade Value exceeds your position.');
   return {quantity,roundQuantity:0n}
- }
- // A click dispatches synchronously. Never carry a signal into a later user click.
- let signal=null;
- function pressButton(buying,reason,vote){
-  const button=$(buying?'buy':'sell');
-  if(button.disabled||signal||!active||!watching()||!run)return;
-  signal={buying,reason,vote};
-  try{button.click()}finally{signal=null}
  }
  async function quoteOrder(buying){
   const lamports=entered();
@@ -293,7 +253,6 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
    }
   }
-  buySecond=p.buying?Math.floor(fillTime/1000):null;
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   if(p.buying)allocation=BigInt(p.inputLamports);
   allocation+=(p.buying?-changeLamports:changeLamports)-feeLamports;
@@ -313,38 +272,16 @@ const broker=(()=>{
  }
  async function buttonOrder(buying){
   if($(buying?'buy':'sell').disabled||busy||pending||checking||!asset||!unlocked()||!vboyWallet.balances)return;
-  const direct=!signal;
-  if(signal&&(signal.buying!==buying||!active||!watching()))return;
-  const {reason,vote}=signal||{reason:'Manual',vote:null};
+  const direct=true,reason='Manual',vote=null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  busy=true;message('');if(direct)render();
+  busy=true;message('');render();
   try{
    let response,orderInfo;
-   if(!direct){
-    const sol=vboyWallet.rate,b=vboyWallet.balances,lamports=entered();
-    check(active&&watching()&&run&&run.session===vboyWallet.session&&run.mint===mint&&rows.length<run.limit&&roundLimit===run.limit,'Resume to restart the watcher.');
-    check(ready()&&freshTrade()&&unlocked()&&Number.isFinite(sol)&&sol>0,'Feed or wallet unavailable.');
-    const availableSOL=raw(b.SOL,9);
-    const quantity=buying?0n:rawHeld;
-    check(buying?lamports>0n&&lamports<=availableSOL:quantity>0n&&raw(b[mint],decimals)>=quantity,'Insufficient SOL or token balance.');
-    if(run.buy.pool!==pool||run.buy.venue!==venue)prepareOrders();
-    const order={...(buying?run.buy:run.sell),availableSOL:String(availableSOL)};
-    if(buying===(rawHeld>0n)||!reason)return;
-    if(buying?$('goalSignal').textContent!=='BUY':goalState().reason!==reason)return;
-    orderInfo={buying,reason,vote,sol,direct,roundQuantity:quantity,inputLamports:String(lamports),saleQuantity:quantity,decimals,rent:0};
-    const submitted=buying
-     ?vboyWallet.buy({...order,lamports:String(lamports)})
-     :vboyWallet.sell({...order,inputTokenRaw:String(quantity),decimals});
-    response=await submitted;
-    orderInfo.decimals=response?.tokenDecimals;
-    orderInfo.rent=buying?Number(response?.accountRentLamports)/1e9*sol:0;
-   }else{
-    const {q,usd,sol,roundQuantity}=await quoteOrder(buying);
-    check(unlocked()&&Date.now()<q.expiresAt,'Quote or PIN expired. Request a new quote.');
-    orderInfo={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
-    response=await (buying?vboyWallet.buy:vboyWallet.sell)({action:buying?'buy-token':'sell-token',quote:{...q,usd}});
-   }
+   const {q,usd,sol,roundQuantity}=await quoteOrder(buying);
+   check(unlocked()&&Date.now()<q.expiresAt,'Quote or PIN expired. Request a new quote.');
+   orderInfo={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
+   response=await (buying?vboyWallet.buy:vboyWallet.sell)({action:buying?'buy-token':'sell-token',quote:{...q,usd}});
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
    pending={...orderInfo,signature:response.signature};
    if(!unlocked())return;
@@ -354,5 +291,5 @@ const broker=(()=>{
   }
   finally{busy=false;render()}
  }
- return {pressButton,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy||!!pending}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy||!!pending}}
 })();
