@@ -744,7 +744,7 @@ function captureCount(){
  return Math.min(captureSize,chartData().swaps.length)
 }
 function updateCapture(data=chartData()){
- if(!pool||units>0||chartFills.at(-1)?.buy)return;
+ if(!pool||units>0||chartFills.at(-1)?.buy||(!simulated&&broker.sellTurn===true))return;
  if(data.swaps.length<captureSize){capturedWindow=null;return}
  const prices=data.swaps.slice(-captureSize).map(q=>q.p);
  capturedWindow={low:Math.min(...prices),high:Math.max(...prices)}
@@ -1068,7 +1068,7 @@ function displayGoal(holding){
 }
 function displayTurn(){
  const holding=broker.sellTurn??(units>0||chartFills.at(-1)?.buy);
- displayGoal(holding);
+ if(simulated)displayGoal(holding);
  const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
  panel.dataset.side=side;

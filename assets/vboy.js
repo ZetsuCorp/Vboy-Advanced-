@@ -71,7 +71,7 @@ const broker=(()=>{
  function pause(){
   active=recovering=false;paused=!!position;
  }
- let lastGoalTrade=null,buySecond=null,failedQuote=null;
+ let lastGoalTrade=null,failedQuote=null;
  function protectEntry(q,sol){
   const last=chartFills.at(-1);
   if(!last?.buy)return false;
@@ -84,22 +84,18 @@ const broker=(()=>{
  }
  function runGoal(){
   const holding=dispatched?.buying??(rawHeld>0n);
+  const range=capturedWindow;
   let reason='';
-  if(holding){
-   const bars=chartBars().slice(-5).filter(b=>b.t>(dispatched?.second??buySecond));
-   const red=bars.filter(b=>b.c<b.o).length;
-   const green=bars.filter(b=>b.c>b.o).length;
-   put('goalCounts',red+' red · '+green+' green');
-   const current=bars.at(-1),move=dispatched?null:goalMove();
-   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
-   else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
-   if(reason&&(protectEntry()||failedQuote===quote?.id))reason='';
-   put('goalSignal',reason?'SELL':'SELL MODE');
-   $('goalVoter').className=reason?'lit':''
-  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
+  if(range&&price>0&&quote&&failedQuote!==quote.id&&lastGoalTrade!==quote.id){
+   if(!holding&&price<=range.low)reason='Window LOW';
+   else if(holding&&price<range.low)reason='Below window LOW';
+   else if(holding&&price>=range.high&&!protectEntry())reason='Window HIGH'
+  }
+  put('goalCounts',range?(holding?'HIGH / < LOW':'≤ LOW'):'');
+  put('goalSignal',(holding?'SELL':'BUY')+(reason?'':' MODE'));
+  $('goalVoter').className=reason?'lit':'';
   if(!reason||!active||!position||!run||!watching()||busy||vboyWallet.pending||checking||
-     !quote||failedQuote===quote.id||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
+     rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
   pressButton(!holding,reason)
  }
@@ -188,7 +184,7 @@ const broker=(()=>{
  function walletResult(p,result){
   dispatched=null;
   try{
-   if(result.failed){failedQuote=quote?.id;message('Transaction failed.');return}
+   if(result.failed){if(p.buying)updateCapture();failedQuote=quote?.id;message('Transaction failed.');return}
    applyFill(p,result)
   }catch(e){pause();endRun();message(e.message)}
   finally{render()}
@@ -196,7 +192,6 @@ const broker=(()=>{
  function applyFill(p,{qty,flow,fee,feeLamports,count,changeLamports,fillTime}){
   setMintDecimals(p.decimals);
   const chartCost=-flow-fee-p.rent;
-  // Use the same second for the chart and the first eligible post-fill candle.
   markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
   // Use the entire confirmed net sale, before apportioning the round's P&L.
   allocation=p.buying?null:changeLamports-feeLamports;
@@ -219,7 +214,6 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**p.decimals
    }
   }
-  buySecond=p.buying?Math.floor(fillTime/1000):null;
   rawHeld=p.buying?count:0n;
   recordWalletFill(p.buying,p.buying?changeLamports+feeLamports:changeLamports-feeLamports,gameFlow,p.sol);
   const fill={qty,fee,cost:-flow,proceeds:gameFlow,signature:p.signature,tradePrice:(-flow-fee-p.rent)/qty};
@@ -250,7 +244,7 @@ const broker=(()=>{
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&allocation===null&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   busy=true;
-  if(decision)dispatched={buying,second:Math.floor(quote.time/1000)};
+  if(decision)dispatched={buying};
   message('');
   try{
    let response,orderInfo;
@@ -271,7 +265,7 @@ const broker=(()=>{
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
    vboyWallet.trackOrder({...orderInfo,signature:response.signature},walletResult)
   }catch(e){
-   if(!vboyWallet.pending){dispatched=null;if(decision)failedQuote=quote?.id}
+   if(!vboyWallet.pending){dispatched=null;if(decision){if(buying)updateCapture();failedQuote=quote?.id}}
    if(decision&&!vboyWallet.pending&&!quoteInterrupted(e)){pause();endRun()}
    message(e.message)
   }
