@@ -3,10 +3,10 @@
 const broker=(()=>{
  const {owner,unlocked}=vboyWallet;
  const market=window.VHouseMarketData;
- let manualPosition=0n;
- let asset,busy=false,pending=null,rawHeld=0n,decimals=0,checking=false;
+ let asset,busy=false,pending=null,rawHeld=0n,checking=false;
  let allocation=null,solEntry=false;
- const toSOL=n=>String(Number(n)/1e9)+' SOL';
+ const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
+ const nextBuy=()=>allocation??entered();
  function entered(){
   const v=$('solAmount').value;
   if(solEntry){
@@ -116,7 +116,7 @@ const broker=(()=>{
   const ok=unlocked()&&vboyWallet.balances;
   const blocked=!ok||!asset||busy||pending||checking;
   if(blocked)$('play').disabled=true;
-  $('buy').disabled=!!blocked||entered()<=0n||(!solEntry&&!parseAmount(amountInput.value));
+  $('buy').disabled=!!blocked||nextBuy()<=0n||(allocation===null&&!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked||!/[1-9]/.test(vboyWallet.balances[mint]);
   put('stake',ok&&asset?vboyWallet.balances[mint]+' '+coin:'—');
   $('reset').disabled=!!(busy||pending||units);
@@ -125,7 +125,7 @@ const broker=(()=>{
   if(busy||pending){
    $('extend').disabled=amountInput.disabled=roundInput.disabled=true;
   }
-  const size=entered();
+  const size=nextBuy();
   $('solAmount').disabled=amountInput.disabled||!vboyWallet.rate;
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',ok?vboyWallet.balances.SOL+' SOL':'—');
@@ -158,56 +158,28 @@ const broker=(()=>{
  }
  function startRun(){
   if(busy||checking||pending||!asset||!unlocked()||!vboyWallet.balances||!canPlay())return false;
-  if(!position)allocation=entered();
   if(!watching())return true;
   if(!run){run={limit:roundLimit,mint,session:vboyWallet.session}}
   return run.session===vboyWallet.session&&run.mint===mint&&run.limit===roundLimit
  }
- // Open rounds sell their confirmed quantity.
+ // Sell only the selected mint, including units held before this round.
  let mintDecimals=null;
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- // Keep price division exact down to the smallest token unit.
- function decimalRatio(value){
-  const [digits,exp='0']=String(value).toLowerCase().split('e');
-  const [whole,fraction='']=digits.split('.');
-  const scale=fraction.length-Number(exp);
-  return [BigInt(whole+fraction)*10n**BigInt(Math.max(0,-scale)),10n**BigInt(Math.max(0,scale))]
- }
- async function saleSize(balanceText,sol,lamports){
-  if(rawHeld>0n){
-   check(raw(balanceText,decimals)>=rawHeld,'Wallet balance is smaller than the open position. Refresh the wallet.');
-   return {quantity:rawHeld,roundQuantity:rawHeld}
-  }
-  if(manualPosition>0n){
-   const available=raw(balanceText,mintDecimals);
-   return {quantity:manualPosition<available?manualPosition:available,roundQuantity:0n}
-  }
-  let mark=freshTrade()?quote.p:null;
-  if(!mark||mintDecimals===null){
+ async function quoteOrder(buying){
+  const lamports=buying?nextBuy():0n;
+  const b=buying?vboyWallet.balances:await vboyWallet.balance(),sol=vboyWallet.rate;
+  check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
+  if(!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
    const tokenInfo=data.data?.attributes;
    check(tokenInfo?.address===mint,'Token mint mismatch.');
-   setMintDecimals(tokenInfo.decimals);
-   if(!mark)mark=tokenInfo.price_usd
+   setMintDecimals(tokenInfo.decimals)
   }
-  check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
-  check(Number.isFinite(Number(mark))&&Number(mark)>0,'Token price unavailable.');
-  const [priceNum,priceDen]=decimalRatio(String(mark).trim());
-  let [valueNum,valueDen]=decimalRatio(solEntry?sol:parseAmount(amountInput.value));
-  if(solEntry){valueNum*=lamports;valueDen*=1000000000n}
-  const quantity=valueNum*priceDen*10n**BigInt(mintDecimals)/(valueDen*priceNum);
-  const available=raw(balanceText,mintDecimals);
-  check(quantity>0n,'Trade Value is below one token unit.');
-  check(quantity<=available,'Trade Value exceeds your position.');
-  return {quantity,roundQuantity:0n}
- }
- async function quoteOrder(buying){
-  const lamports=entered();
-  const b=vboyWallet.balances,sol=vboyWallet.rate;
-  check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  const {quantity,roundQuantity}=buying?{quantity:0n,roundQuantity:0n}:await saleSize(b[mint],sol,lamports);
+  check(buying||mintDecimals!==null,'Token decimals unavailable. Reload the token.');
+  const quantity=buying?0n:raw(b[mint],mintDecimals);
+  const roundQuantity=buying?0n:(quantity<rawHeld?quantity:rawHeld);
   check(buying?lamports>0n:quantity>0n,'Insufficient SOL or token balance.');
 
   const q=await (buying?vboyWallet.quote:vboyWallet.sell)(
@@ -258,55 +230,38 @@ const broker=(()=>{
   const fillTime=item.blockTime?item.blockTime*1000:Date.now();
   if(p.direct)switchTurn(null);
   markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
+  let changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
+  // Use the entire confirmed net sale, before apportioning the round's P&L.
+  allocation=p.buying?null:changeLamports-feeLamports;
   if(p.direct&&(p.buying||!p.roundQuantity)){
-   manualPosition=p.buying?manualPosition+count:0n;
    // A wallet-only fill must never start a round or arm the Watcher.
    pending=null;
    message('Confirmed '+(p.buying?'purchase':'sale')+' · '+mint+'.');
 
    return
   }
-  let changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
   let gameFlow=Math.abs(flow);
-  // Close only the round's share of a Watcher sale. Remaining tokens stay in Position.
+  // Pre-existing units contribute to the next buy, not to this round's profit.
   if(!p.buying){
-   const sold=p.direct?p.roundQuantity:(count<rawHeld?count:rawHeld);
+   const sold=p.roundQuantity;
    feeLamports=feeLamports*sold/count;fee=Number(feeLamports)/1e9*p.sol;
    changeLamports=changeLamports*sold/count;
-   const received=changeLamports-feeLamports;
-   gameFlow=Number(received)/1e9*p.sol;
-   if(p.direct&&sold<rawHeld){
-    // A partial fill reduces the open cost basis without closing the round.
-    const fraction=Number(sold)/Number(rawHeld);
-    const cost=stake*fraction,net=gameFlow-cost;
-    const basis=game.openCost*sold/rawHeld;
-    game.closedCost+=basis;game.openCost-=basis;
-    game.closedUSD+=cost;game.received+=received;game.receivedUSD+=gameFlow;
-    allocation+=received;
-    rawHeld-=sold;units=Number(rawHeld)/10**decimals;
-    stake-=cost;paid*=1-fraction;cap+=net;realized+=net;fees+=fee;
-    pending=null;
-    message('Confirmed sale · '+coin+'.');
-
-    return
-   }
+   gameFlow=Number(changeLamports-feeLamports)/1e9*p.sol;
    if(sold<rawHeld){
-    const fraction=Number(sold)/Number(rawHeld);
     game.openCost=game.openCost*sold/rawHeld;
-    stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
+    const fraction=Number(sold)/Number(rawHeld);
+    stake*=fraction;paid*=fraction;units=Number(sold)/10**p.decimals
    }
   }
   buySecond=p.buying?Math.floor(fillTime/1000):null;
-  rawHeld=p.buying?count:0n;decimals=p.decimals;
-  if(p.buying)allocation=BigInt(p.inputLamports);
-  allocation+=(p.buying?-changeLamports:changeLamports)-feeLamports;
+  rawHeld=p.buying?count:0n;
   recordWalletFill(p.buying,p.buying?changeLamports+feeLamports:changeLamports-feeLamports,gameFlow,p.sol);
   const fill={qty,fee,cost:-flow,proceeds:gameFlow,signature:p.signature,tradePrice:(-flow-fee-p.rent)/qty};
   if(p.buying&&!(fill.tradePrice>0))fill.tradePrice=fill.cost/qty;
   pending=null;
   if(p.buying)confirmedBuy(p.reason,fill);else confirmedSale(p.reason,p.vote,fill);
   if(!p.direct){wall=Date.now();gameId=quote.id}
-  if(!over&&!units&&allocation<=0n){stopGame();note='SOL allocation exhausted.'}
+  if(!over&&!units&&allocation!==null&&allocation<=0n){stopGame();note='SOL allocation exhausted.'}
   if(!p.direct&&!over){
    if(watching()&&!run)pause();
    else{active=true;paused=recovering=false}
@@ -328,7 +283,7 @@ const broker=(()=>{
   if(decision&&(decision.buying!==buying||!active||!watching()||!run))return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
-  if(!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
+  if(buying&&allocation===null&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   busy=true;
   if(decision)switchTurn(buying);
   message('');render();
