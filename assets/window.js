@@ -583,6 +583,7 @@ $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
 function reset(){
  chartFills.length=0;
+ firstMovePrice=0;
  capturedWindow=null;
  updateCapture();
  broker.clearAllocation();
@@ -1021,8 +1022,13 @@ function graph(id,a,mini){
  let grad=g.createLinearGradient(0,0,0,h);grad.addColorStop(0,color+'44');grad.addColorStop(1,color+'00');g.fillStyle=grad;g.lineTo(right,h);g.lineTo(5,h);g.fill();
  g.fillStyle=color;g.beginPath();g.arc(right,Y(a.at(-1)),3.5,0,Math.PI*2);g.fill()
 }
+let firstMovePrice=0;
 function goalMove(){
- return units>0&&entry>0&&price>0?(price-entry)/entry*100:null
+ if(simulated)return units>0&&entry>0&&price>0?(price-entry)/entry*100:null;
+ if(!(price>0))return null;
+ if(!firstMovePrice)firstMovePrice=price;
+ const reference=chartFills.at(-1)?.price||entry||firstMovePrice;
+ return (price-reference)/reference*100
 }
 // Only the uninterrupted run ending at the latest chart candle counts.
 function goalRun(bars,after=-Infinity){
@@ -1034,16 +1040,21 @@ function goalRun(bars,after=-Infinity){
   else if(last.c<last.o&&b.c<b.o)red++;
   else break
  }
- return {red,green}
+ // Count the same move once. Only credit movement in the current run's direction.
+ const move=goalMove();
+ const steps=move===null?0:Math.floor((Math.abs(move)+1e-12)/0.50);
+ const movement=(green&&move>0)||(red&&move<0)?steps:0;
+ const signal=red===3||green===3||movement>=3;
+ return {red:red?Math.max(red,movement):0,green:green?Math.max(green,movement):0,signal,move,movement}
 }
 function displayGoal(holding){
  const bars=simulated?chartBars().slice(-5):chartBars();
- const {red,green}=simulated?{
+ const {red,green,signal}=simulated?{
   red:bars.filter(b=>b.c<b.o).length,
   green:bars.filter(b=>b.c>b.o).length
  }:goalRun(bars);
  const current=bars.at(-1);
- const buy=!holding&&(simulated?bars.length===5&&red>=3&&current.c<current.o:green===3);
+ const buy=!holding&&(simulated?bars.length===5&&red>=3&&current.c<current.o:green>0&&signal);
  $('goalCounts').textContent=bars.length?red+' red · '+green+' green':'';
  $('goalSignal').textContent=buy?'BUY':'';
  $('goalVoter').className=buy?'lit':''
