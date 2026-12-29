@@ -1068,7 +1068,7 @@ function displayGoal(holding){
 }
 function displayTurn(){
  const holding=broker.sellTurn??(units>0||chartFills.at(-1)?.buy);
- if(simulated)displayGoal(holding);
+ displayGoal(holding);
  const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
  panel.dataset.side=side;

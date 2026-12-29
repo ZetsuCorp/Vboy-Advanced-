@@ -76,25 +76,17 @@ const broker=(()=>{
   const holding=dispatched?.buying??(rawHeld>0n);
   let reason='';
   if(holding){
-   const after=dispatched?.second??buySecond;
-   const bars=chartBars().slice(-5).filter(b=>b.t>after);
+   const bars=chartBars().slice(-5).filter(b=>b.t>(dispatched?.second??buySecond));
    const red=bars.filter(b=>b.c<b.o).length;
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
    const current=bars.at(-1),move=dispatched?null:goalMove();
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
    else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
+   else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
-  }else{
-   const bars=chartBars().slice(-5),current=bars.at(-1);
-   const red=bars.filter(b=>b.c<b.o).length,green=bars.filter(b=>b.c>b.o).length;
-   const buy=(dispatched||(!units&&!chartFills.at(-1)?.buy))&&bars.length===5&&green>=2&&current.c>current.o;
-   if(buy)reason='Goal · two or more green';
-   put('goalCounts',bars.length?red+' red · '+green+' green':'');
-   put('goalSignal',buy?'BUY':'');
-   $('goalVoter').className=buy?'lit':''
-  }
+  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
   if(!reason||!active||!position||!run||!watching()||busy||vboyWallet.pending||checking||
      !quote||failedQuote===quote.id||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
@@ -108,6 +100,7 @@ const broker=(()=>{
   const size=nextBuy();
   $('buy').disabled=!!blocked||size<=0n||(allocation===null&&!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked||!/[1-9]/.test(vboyWallet.balances[mint]);
+  displayTurn();
   runGoal();
   put('stake',ok&&asset?vboyWallet.balances[mint]+' '+coin:'—');
   $('reset').disabled=!!(busy||vboyWallet.pending||units);
@@ -124,8 +117,6 @@ const broker=(()=>{
    $('play').disabled=true;
   }
   if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
-
-  displayTurn()
  }
  function init(){
   $('buy').onclick=()=>buttonOrder(true);
