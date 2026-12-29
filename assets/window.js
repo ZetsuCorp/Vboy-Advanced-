@@ -1054,7 +1054,7 @@ function displayGoal(holding){
   green:bars.filter(b=>b.c>b.o).length
  }:goalRun(bars);
  const current=bars.at(-1);
- const buy=!holding&&(simulated?bars.length===5&&red>=3&&current.c<current.o:green>0&&signal);
+ const buy=!holding&&(simulated?bars.length===5&&red>=3&&current.c<current.o:red>0&&signal);
  $('goalCounts').textContent=bars.length?red+' red · '+green+' green':'';
  $('goalSignal').textContent=buy?'BUY':'';
  $('goalVoter').className=buy?'lit':''

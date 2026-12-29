@@ -75,9 +75,9 @@ const broker=(()=>{
  function goalState(holding=true){
   const {red,green,signal,move,movement}=goalRun(chartBars(),holding?buySecond:-Infinity);
   let reason='';
-  if(signal&&(holding?red:green)){
+  if(signal&&(holding?green:red)){
    reason=movement>=3?'Goal · LAST MOVE '+pct(move):
-    holding?'Goal · three consecutive red':'Goal · three consecutive green';
+    holding?'Goal · three consecutive green':'Goal · three consecutive red';
   }
   return {reason,red,green}
  }
