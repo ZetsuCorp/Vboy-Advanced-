@@ -102,6 +102,7 @@ function drain(){
  prune(now);
  updateCapture();
  if(active&&!position&&!over)startObservedRound();
+ if(!simulated&&quote)refreshMarketCap();
 }
 async function fetchSwaps(address){
  try{
@@ -370,7 +371,23 @@ function displayMarketCap(value){
  lastCapAt=Date.now();
  return true
 }
+// The live chart uses only the reported cap for its exact Solana pool and mint.
+async function refreshLiveCap(){
+ if(!pool||capLoading||Date.now()<capRefreshAt)return;
+ capLoading=true;
+ capRefreshAt=Date.now()+1000;
+ try{
+  const response=await fetch('https://api.dexscreener.com/latest/dex/pairs/solana/'+pool,{cache:'no-store',signal:AbortSignal.timeout(5000)});
+  if(response.ok){
+   const {pairs}=await response.json();
+   const pair=pairs?.find(p=>p.chainId==='solana'&&p.pairAddress===pool&&p.baseToken?.address===mint);
+   if(displayMarketCap(pair?.marketCap))return
+  }
+ }catch{}finally{capLoading=false}
+ put('poolInfo','Market Cap —')
+}
 async function refreshMarketCap(){
+ if(!simulated)return refreshLiveCap();
  if(!pool||capLoading||Date.now()<capRefreshAt)return;
  capLoading=true;
  try{
@@ -408,7 +425,8 @@ async function resolveMint(){
   put('market',coin+' / USD');put('pairName',a.name);put('footPair',coin+' · Solana');
   put('selection',[t.name||coin,a.name,venue,'Solana'].join(' · '));
   poolLiquidity=Number(a.reserve_in_usd);
-  if(!displayMarketCap(t.market_cap_usd)&&!(leg==='base'&&displayMarketCap(a.market_cap_usd)))put('poolInfo','Market Cap —');
+  if(!simulated)put('poolInfo','Market Cap —');
+  else if(!displayMarketCap(t.market_cap_usd)&&!(leg==='base'&&displayMarketCap(a.market_cap_usd)))put('poolInfo','Market Cap —');
   refreshMarketCap();
   $('tradesLink').href='https://www.geckoterminal.com/solana/pools/'+pool;
   if(/^https:\/\//i.test(t.image_url)){const img=$('logo');img.onload=()=>img.hidden=false;img.src=t.image_url}
@@ -1157,7 +1175,7 @@ function advanceClock(at){
  total+=seconds;wall=at
 }
 function update(){
- let now=Date.now();drain();refreshMarketCap();
+ let now=Date.now();drain();if(simulated||!quote)refreshMarketCap();
  startObservedRound();
  advanceClock(now);
  if(!historyBusy&&(now-historyStamp>300000||dateKey!==dayKey(feedNow()))&&now-lastHistoryTry>12000){lastHistoryTry=now;historyData()}
