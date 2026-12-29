@@ -224,7 +224,7 @@ function streamChart(pair,decimals){
   if(!simulated)q.marketCapUsd=reportedCap(source);
   ingest([q],true);
   // Let the existing controller act on this tick before the next paint.
-  if(active&&position&&watching()&&!broker.busy){displayTurn();broker.render()}
+  if(active&&position&&watching()&&!broker.busy){if(simulated)displayTurn();broker.render()}
   refresh()
  }
  function parallel(primary,url,relay=false){
@@ -1077,7 +1077,7 @@ function displayTurn(){
  panel.children[1].textContent=side==='SELL'?(simulated?'— Currently holding.':'— Waiting to sell.'):'— Waiting to purchase.'
 }
 function render(){
- if(simulated||!broker.busy)displayTurn();
+ if(simulated)displayTurn();
  amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;
  $('extend').disabled=over||!validRounds(roundLimit+20);

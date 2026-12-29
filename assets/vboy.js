@@ -177,9 +177,10 @@ const broker=(()=>{
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- async function quoteOrder(buying){
+ async function quoteOrder(buying,direct){
   const lamports=buying?nextBuy():0n;
-  const b=buying?vboyWallet.balances:await vboyWallet.balance(),sol=vboyWallet.rate;
+  // Confirmed receipts populate balances with the full post-trade token balance.
+  const b=buying||!direct?vboyWallet.balances:await vboyWallet.balance(),sol=vboyWallet.rate;
   check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
   if(!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
@@ -297,16 +298,17 @@ const broker=(()=>{
   const qualifiedGoal=decision?run.goal:null;
   busy=true;
   if(decision)switchTurn(buying);
-  message('');render();
+  message('');
   try{
    let response,orderInfo;
-   const {q,usd,sol,roundQuantity}=await quoteOrder(buying);
+   const requestQuote=quoteOrder(buying,direct);
+   controls();
+   const {q,usd,sol,roundQuantity}=await requestQuote;
    if(decision){
     check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
-    check(ready(),'Chart unavailable.');
     const range=run.previousWindow;
     const belowEntryInside=!buying&&range&&price>range.low&&price<range.high&&price<entry;
-    if(!matchesCandle(buying)||belowEntryInside){
+    if(belowEntryInside){
      switchTurn(!buying);
      run.goal=qualifiedGoal;
      return
