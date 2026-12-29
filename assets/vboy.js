@@ -82,16 +82,17 @@ const broker=(()=>{
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
    const current=bars.at(-1),move=dispatched?null:goalMove();
-   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
-   else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
+   if(current&&current.c<current.o){
+    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
+    else if(red>=4)reason='Goal · four or more red'
+   }
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else{
    const bars=chartBars().slice(-5),current=bars.at(-1);
    const red=bars.filter(b=>b.c<b.o).length,green=bars.filter(b=>b.c>b.o).length;
-   const buy=(dispatched||(!units&&!chartFills.at(-1)?.buy))&&bars.length===5&&red>=2&&current.c<current.o;
-   if(buy)reason='Goal · two or more red';
+   const buy=(dispatched||(!units&&!chartFills.at(-1)?.buy))&&bars.length===5&&green>=2&&current.c>current.o;
+   if(buy)reason='Goal · two or more green';
    put('goalCounts',bars.length?red+' red · '+green+' green':'');
    put('goalSignal',buy?'BUY':'');
    $('goalVoter').className=buy?'lit':''
