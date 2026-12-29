@@ -86,7 +86,15 @@ const broker=(()=>{
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
-  }else if($('goalSignal').textContent==='BUY')reason='Goal · two or more red';
+  }else{
+   const bars=chartBars().slice(-5),current=bars.at(-1);
+   const red=bars.filter(b=>b.c<b.o).length,green=bars.filter(b=>b.c>b.o).length;
+   const buy=!units&&!chartFills.at(-1)?.buy&&bars.length===5&&red>=2&&current.c<current.o;
+   if(buy)reason='Goal · two or more red';
+   put('goalCounts',bars.length?red+' red · '+green+' green':'');
+   put('goalSignal',buy?'BUY':'');
+   $('goalVoter').className=buy?'lit':''
+  }
   if(!reason||!active||!position||!run||!watching()||busy||checking||
      !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
