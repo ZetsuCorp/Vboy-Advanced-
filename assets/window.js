@@ -744,8 +744,7 @@ function captureCount(){
  return Math.min(captureSize,chartData().swaps.length)
 }
 function updateCapture(data=chartData()){
- // The Watcher changes turns at dispatch. Manual and simulated trades use fills.
- if(!pool||(broker.sellTurn??(units>0||chartFills.at(-1)?.buy)))return;
+ if(!pool||units>0||chartFills.at(-1)?.buy)return;
  if(data.swaps.length<captureSize){capturedWindow=null;return}
  const prices=data.swaps.slice(-captureSize).map(q=>q.p);
  capturedWindow={low:Math.min(...prices),high:Math.max(...prices)}
@@ -1062,13 +1061,13 @@ function displayGoal(holding){
  const bars=chartBars().slice(-5);
  const red=bars.filter(b=>b.c<b.o).length,green=bars.filter(b=>b.c>b.o).length;
  const current=bars.at(-1);
- const buy=!holding&&bars.length===5&&red>=3&&current.c<current.o;
+ const buy=!holding&&bars.length===5&&red>=(simulated?3:2)&&current.c<current.o;
  $('goalCounts').textContent=bars.length?red+' red · '+green+' green':'';
  $('goalSignal').textContent=buy?'BUY':'';
  $('goalVoter').className=buy?'lit':''
 }
 function displayTurn(){
- const holding=broker.sellTurn??(units>0||chartFills.at(-1)?.buy);
+ const holding=units>0||chartFills.at(-1)?.buy;
  displayGoal(holding);
  const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
