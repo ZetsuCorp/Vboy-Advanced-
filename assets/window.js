@@ -53,7 +53,7 @@ function ingest(data,stream=false){
 
  lastSuccess=Date.now();feedNote='';
  if(!tail||newest.time>=tail.time)tail=newest;
- // Preserve the latest 25 trades and chart history even on a thin market. Older swaps
+ // Preserve the latest 5 trades and chart history even on a thin market. Older swaps
  // never enter the rolling activity counts or trigger historical orders.
  if(batch[0].time<=cutoff)rememberOlder(batch.filter(q=>q.time<=cutoff));
  if(!quote&&newest.time<=cutoff){
@@ -739,7 +739,7 @@ function startLeg(){
  if(dir<0&&watching()&&capturedWindow)({low,high}=capturedWindow);
  capturing=false;riding=dir===1;evidence=null
 }
-const captureSize=25;
+const captureSize=5;
 function captureCount(){
  return Math.min(captureSize,chartData().swaps.length)
 }
