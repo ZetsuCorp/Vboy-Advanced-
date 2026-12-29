@@ -744,8 +744,8 @@ function captureCount(){
  return Math.min(captureSize,chartData().swaps.length)
 }
 function updateCapture(data=chartData()){
- // Wallet-only buys are recorded as fills without creating a game round.
- if(!pool||units>0||chartFills.at(-1)?.buy)return;
+ // The Watcher changes turns at dispatch. Manual and simulated trades use fills.
+ if(!pool||(broker.sellTurn??(units>0||chartFills.at(-1)?.buy)))return;
  if(data.swaps.length<captureSize){capturedWindow=null;return}
  const prices=data.swaps.slice(-captureSize).map(q=>q.p);
  capturedWindow={low:Math.min(...prices),high:Math.max(...prices)}

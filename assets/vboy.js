@@ -79,7 +79,13 @@ const broker=(()=>{
  }
  function switchTurn(sellTurn){
   if(!run)return;
+  // Keep the previous range available if a SELL fails and the turn rolls back.
+  if(sellTurn===false)run.previousWindow=capturedWindow;
+  if(sellTurn===true&&run.sellTurn===false&&rawHeld>0n&&run.previousWindow){
+   capturedWindow=run.previousWindow
+  }
   run.sellTurn=sellTurn;
+  if(sellTurn===false)updateCapture();
   run.goal=null;
   lastGoalTrade=quote?.id
  }
