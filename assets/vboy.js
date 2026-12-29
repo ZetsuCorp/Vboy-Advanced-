@@ -82,10 +82,8 @@ const broker=(()=>{
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
    const current=bars.at(-1),move=dispatched?null:goalMove();
-   if(current&&current.c<current.o){
-    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-    else if(red>=4)reason='Goal · four or more red'
-   }
+   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
+   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else{
@@ -107,8 +105,10 @@ const broker=(()=>{
   const ok=unlocked()&&vboyWallet.balances;
   const blocked=!ok||!asset||busy||vboyWallet.pending||checking;
   if(blocked)$('play').disabled=true;
-  $('buy').disabled=!!blocked||nextBuy()<=0n||(allocation===null&&!solEntry&&!parseAmount(amountInput.value));
+  const size=nextBuy();
+  $('buy').disabled=!!blocked||size<=0n||(allocation===null&&!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked||!/[1-9]/.test(vboyWallet.balances[mint]);
+  runGoal();
   put('stake',ok&&asset?vboyWallet.balances[mint]+' '+coin:'—');
   $('reset').disabled=!!(busy||vboyWallet.pending||units);
   $('coin').disabled=!!(busy||vboyWallet.pending||units);
@@ -116,7 +116,6 @@ const broker=(()=>{
   if(busy||vboyWallet.pending){
    $('extend').disabled=amountInput.disabled=roundInput.disabled=true;
   }
-  const size=nextBuy();
   $('solAmount').disabled=amountInput.disabled||!vboyWallet.rate;
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',ok?vboyWallet.balances.SOL+' SOL':'—');
@@ -126,8 +125,7 @@ const broker=(()=>{
   }
   if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
-  displayTurn();
-  runGoal()
+  displayTurn()
  }
  function init(){
   $('buy').onclick=()=>buttonOrder(true);
