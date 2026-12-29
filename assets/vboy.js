@@ -71,12 +71,11 @@ const broker=(()=>{
  function pause(){
   active=recovering=false;paused=!!position;
  }
- let lastGoalTrade=null,buySecond=null,belowEntryQuote=null;
- function meetsEntry(q,sol){
-  if(!(entry>0&&price>=entry))return false;
-  if(!q)return true;
-  const qty=Number(q.inputTokenRaw)/10**q.tokenDecimals;
-  return qty>0&&(Number(q.minSolLamports)/1e9*sol)/qty>=entry
+ let lastGoalTrade=null,buySecond=null;
+ function windowEdge(buying){
+  if(!capturedWindow||!(price>0))return '';
+  if(price<=capturedWindow.low)return 'LOW';
+  return !buying&&price>=capturedWindow.high?'HIGH':''
  }
  function runGoal(){
   const holding=rawHeld>0n;
@@ -90,16 +89,20 @@ const broker=(()=>{
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
    else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
-   else if(capturedWindow&&price>=capturedWindow.high)reason='Window · HIGH';
-   if(!meetsEntry()||belowEntryQuote===quote?.id)reason='';
-   put('goalSignal',reason?'SELL':'SELL MODE');
-   $('goalVoter').className=reason?'lit':''
+   put('goalSignal','SELL MODE');
+   $('goalVoter').className=''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
-  else if(capturedWindow&&price>0&&price<=capturedWindow.low&&!chartFills.at(-1)?.buy)reason='Window · LOW';
-  if(!reason||!active||!position||!run||!watching()||busy||pending||checking||
-     !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
+  if(!active||!position||!run||!watching()||busy||pending||checking||
+     !quote||rows.length>=run.limit||(!holding&&chartFills.at(-1)?.buy))return;
+  // Keep the first qualifying GOAL for this turn, even if later candles change.
+  if(!run.goal&&reason&&lastGoalTrade!==quote.id)run.goal=reason;
+  if(!run.goal)return;
+  put('goalSignal',holding?'SELL':'BUY');
+  $('goalVoter').className='lit';
+  const edge=windowEdge(!holding);
+  if(!edge||lastGoalTrade===quote.id)return;
   lastGoalTrade=quote.id;
-  pressButton(!holding,reason)
+  pressButton(!holding,run.goal+' · Window '+edge)
  }
  function controls(){
   vboyWallet.controls(busy,checking);
@@ -245,6 +248,8 @@ const broker=(()=>{
   const chartCost=-flow-fee-p.rent;
   // Use the same second for the chart and the first eligible post-fill candle.
   const fillTime=item.blockTime?item.blockTime*1000:Date.now();
+  if(run)run.goal=null;
+  lastGoalTrade=quote?.id;
   markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
   if(p.direct&&(p.buying||!p.roundQuantity)){
    manualPosition=p.buying?manualPosition+count:0n;
@@ -320,15 +325,12 @@ const broker=(()=>{
   busy=true;message('');render();
   try{
    let response,orderInfo;
-   const requestedQuote=quote?.id;
    const {q,usd,sol,roundQuantity}=await quoteOrder(buying);
-   if(decision&&!buying&&!meetsEntry(q,sol)){
-    belowEntryQuote=requestedQuote;
-    return
-   }
    if(decision){
     check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
     check(ready(),'Chart unavailable.');
+    // The chart can move back inside the window while the wallet quotes.
+    if(!run.goal||!windowEdge(buying))return;
    }
    check(unlocked()&&Date.now()<q.expiresAt,'Quote or PIN expired. Request a new quote.');
    orderInfo={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
