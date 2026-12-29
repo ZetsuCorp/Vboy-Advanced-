@@ -77,7 +77,7 @@ const broker=(()=>{
   return !last?.buy||!(price>=last.price)
  }
  function runGoal(){
-  const holding=dispatched?.buying??(rawHeld>0n);
+  const holding=broker.sellTurn;
   const range=capturedWindow;
   let reason='';
   if(range&&price>0&&quote&&failedQuote!==quote.id&&lastGoalTrade!==quote.id){
@@ -189,7 +189,7 @@ const broker=(()=>{
   markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime,p.signature);
   // Use the entire confirmed net sale, before apportioning the round's P&L.
   allocation=p.buying?null:changeLamports-feeLamports;
-  if(p.direct&&(p.buying||!p.roundQuantity)){
+  if((p.direct&&p.buying)||(!p.buying&&!p.roundQuantity)){
    // A wallet-only fill must never start a round or arm the Watcher.
    message('Confirmed '+(p.buying?'purchase':'sale')+' · '+mint+'.');
 
@@ -265,5 +265,5 @@ const broker=(()=>{
   }
   finally{busy=false;render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return dispatched?.buying},get busy(){return busy||!!vboyWallet.pending}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return dispatched?.buying===true||rawHeld>0n||chartFills.at(-1)?.buy===true},get busy(){return busy||!!vboyWallet.pending}}
 })();
