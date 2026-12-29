@@ -28,9 +28,6 @@ const vboyWallet=(()=>{
   check(current===version, "Wallet locked.");
   if(error){let detail;try{detail=await error.context?.json()}catch{}
    const failure=Error(detail?.error||error.message);
-   // Only explicit wallet rejections can release an order without a signature.
-   failure.rejected=detail?.submitted===false||!!detail?.error&&[400,401,403,409].includes(error.context?.status);
-   failure.receiptUnavailable=body.action==='order-receipt'&&[429,503].includes(error.context?.status);
    throw failure}
   check(data&&!data.error,data?.error||'No response from VBoy.');return data
  }
