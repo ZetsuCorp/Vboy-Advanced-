@@ -1057,14 +1057,15 @@ function goalMove(){
  const reference=chartFills.at(-1)?.price||entry||firstMovePrice;
  return (price-reference)/reference*100
 }
-function runWatcherGoal(holding,buySecond,run,lastGoalTrade,dispatch){
+function runWatcherGoal(holding,buySecond,run,busy,checking,lastGoalTrade,dispatch,entryMark){
+  if(simulated&&(busy||checking))return;
   let reason='';
   if(holding){
    const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
    const red=bars.filter(b=>b.c<b.o).length;
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
-   const current=bars.at(-1),move=goalMove();
+   const current=bars.at(-1),move=entryMark>0?(price-entryMark)/entryMark*100:goalMove();
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
    else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
