@@ -581,7 +581,27 @@ function exportReport(csv){
 }
 $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
+// Real Goal is display-only. Repeated swaps update the same one-second candle.
+let goalCounter=null;
+function startGoalCount(){
+ const last=chartBars().at(-1);
+ const after=last?.t??Math.floor(feedNow()/1000)-1;
+ goalCounter={after,second:after,reds:goalCounter?.reds??0,base:0};
+ put('goalCounts',goalCounter.reds+' red')
+}
+function countGoalCandle(bar){
+ const count=goalCounter;
+ if(!active||!count||!bar||bar.t<=count.after||bar.t<count.second)return;
+ if(bar.t!==count.second){
+  count.second=bar.t;
+  count.base=count.reds
+ }
+ if(bar.c>bar.o)count.base=0;
+ count.reds=count.base+(bar.c<bar.o?1:0);
+ put('goalCounts',count.reds+' red')
+}
 function reset(){
+ if(!simulated){goalCounter=null;put('goalCounts','')}
  chartFills.length=0;
  firstMovePrice=0;
  capturedWindow=null;
@@ -648,6 +668,7 @@ function accept(q){
  tape.push(q);prune(q.time);quote=q;
  const data=chartData();
  price=data.bars.at(-1).c;
+ if(!simulated)countGoalCandle(data.bars.at(-1));
  moves.push(m);moves=moves.slice(-12);series.push(price);series=series.slice(-85);
  if(active&&position){updateCapture(data);onChartUpdate(data,m)}
 }
@@ -782,6 +803,7 @@ $('play').onclick=()=>{
  else if(canPlay()&&!over&&rows.length<roundLimit){
  if(!position){editRounds();if(!validRounds(roundInput.value))return;editAmount();if(parseAmount(amountInput.value)===null)return}
  if(!broker.startRun())return;
+ if(!simulated)startGoalCount();
  wall=Date.now();gameId=quote?.id??0;active=true;paused=false;
  if(!position)startObservedRound();
  else{setBlock();observe('Resume','Fresh interval');note='Resumed · Watching for the next trade.';if(ready())watch()}
