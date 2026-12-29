@@ -583,13 +583,22 @@ $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
 // Real Goal is display-only. Repeated swaps update the same one-second candle.
 let goalCounter=null;
+function showRedGap(samples){
+ const output=$('goalTimeBetween');
+ if(!output)return;
+ const ms=samples.at(-1)?.gap;
+ if(ms==null){output.textContent='--:--.---';return}
+ const pad=n=>String(n).padStart(2,'0');
+ output.textContent=pad(Math.floor(ms/60000))+':'+pad(Math.floor(ms/1000)%60)+'.'+String(ms%1000).padStart(3,'0')
+}
 function startGoalCount(){
  const last=chartBars().at(-1);
  const after=last?.t??Math.floor(feedNow()/1000)-1;
- goalCounter={after,second:after,reds:goalCounter?.reds??0,base:0};
+ goalCounter={after,second:after,reds:goalCounter?.reds??0,base:0,samples:goalCounter?.samples??[]};
+ showRedGap(goalCounter.samples);
  put('goalCounts',goalCounter.reds+' red')
 }
-function countGoalCandle(bar){
+function countGoalCandle(bar,swapTime){
  const count=goalCounter;
  if(!active||!count||!bar||bar.t<=count.after||bar.t<count.second)return;
  if(bar.t!==count.second){
@@ -598,10 +607,20 @@ function countGoalCandle(bar){
  }
  if(bar.c>bar.o)count.base=0;
  count.reds=count.base+(bar.c<bar.o?1:0);
- put('goalCounts',count.reds+' red')
+ put('goalCounts',count.reds+' red');
+ // Timestamp the first red swap per candle. Retract it if the live candle changes color.
+ const samples=count.samples;
+ if(bar.t!==samples.at(-1)?.second&&samples.length>25)samples.shift();
+ const last=samples.at(-1);
+ if(bar.c<bar.o){
+  if(last?.second===bar.t)return;
+  samples.push({second:bar.t,time:swapTime,gap:last?swapTime-last.time:null})
+ }else if(last?.second===bar.t)samples.pop();
+ else return;
+ showRedGap(samples)
 }
 function reset(){
- if(!simulated){goalCounter=null;put('goalCounts','')}
+ if(!simulated){goalCounter=null;put('goalCounts','');showRedGap([])}
  chartFills.length=0;
  firstMovePrice=0;
  capturedWindow=null;
@@ -668,7 +687,7 @@ function accept(q){
  tape.push(q);prune(q.time);quote=q;
  const data=chartData();
  price=data.bars.at(-1).c;
- if(!simulated)countGoalCandle(data.bars.at(-1));
+ if(!simulated)countGoalCandle(data.bars.at(-1),q.time);
  moves.push(m);moves=moves.slice(-12);series.push(price);series=series.slice(-85);
  if(active&&position){updateCapture(data);onChartUpdate(data,m)}
 }
