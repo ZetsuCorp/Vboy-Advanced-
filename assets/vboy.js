@@ -3,7 +3,7 @@
 const broker=(()=>{
  const {owner,unlocked}=vboyWallet;
  const market=window.VHouseMarketData;
- let asset,busy=false,pending=null,rawHeld=0n,checking=false;
+ let asset,busy=false,dispatched=null,rawHeld=0n,checking=false;
  let allocation=null,solEntry=false;
  const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
  const nextBuy=()=>allocation??entered();
@@ -62,25 +62,26 @@ const broker=(()=>{
   if(busy||checking)return;
   checking=true;render();
   try{
-   if(pending&&vboyWallet.rate){await reconcile();return}
+   if(vboyWallet.pending&&vboyWallet.rate){vboyWallet.pollReceipt();return}
    await vboyWallet.reload();
    syncInputs();
-   if(pending)await reconcile();
+   if(vboyWallet.pending)vboyWallet.pollReceipt();
   }finally{checking=false;render()}
  }
  function pause(){
   active=recovering=false;paused=!!position;
  }
- let lastGoalTrade=null,buySecond=null;
+ let lastGoalTrade=null,buySecond=null,failedQuote=null;
  function runGoal(){
-  const holding=rawHeld>0n;
+  const holding=dispatched?.buying??(rawHeld>0n);
   let reason='';
   if(holding){
-   const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
+   const after=dispatched?.second??buySecond;
+   const bars=chartBars().slice(-5).filter(b=>b.t>after);
    const red=bars.filter(b=>b.c<b.o).length;
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
-   const current=bars.at(-1),move=goalMove();
+   const current=bars.at(-1),move=dispatched?null:goalMove();
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
    else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
@@ -89,29 +90,29 @@ const broker=(()=>{
   }else{
    const bars=chartBars().slice(-5),current=bars.at(-1);
    const red=bars.filter(b=>b.c<b.o).length,green=bars.filter(b=>b.c>b.o).length;
-   const buy=!units&&!chartFills.at(-1)?.buy&&bars.length===5&&red>=2&&current.c<current.o;
+   const buy=(dispatched||(!units&&!chartFills.at(-1)?.buy))&&bars.length===5&&red>=2&&current.c<current.o;
    if(buy)reason='Goal · two or more red';
    put('goalCounts',bars.length?red+' red · '+green+' green':'');
    put('goalSignal',buy?'BUY':'');
    $('goalVoter').className=buy?'lit':''
   }
-  if(!reason||!active||!position||!run||!watching()||busy||checking||
-     !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
+  if(!reason||!active||!position||!run||!watching()||busy||vboyWallet.pending||checking||
+     !quote||failedQuote===quote.id||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
   pressButton(!holding,reason)
  }
  function controls(){
   vboyWallet.controls(busy,checking);
   const ok=unlocked()&&vboyWallet.balances;
-  const blocked=!ok||!asset||busy||pending||checking;
+  const blocked=!ok||!asset||busy||vboyWallet.pending||checking;
   if(blocked)$('play').disabled=true;
   $('buy').disabled=!!blocked||nextBuy()<=0n||(allocation===null&&!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked||!/[1-9]/.test(vboyWallet.balances[mint]);
   put('stake',ok&&asset?vboyWallet.balances[mint]+' '+coin:'—');
-  $('reset').disabled=!!(busy||pending||units);
-  $('coin').disabled=!!(busy||pending||units);
-  $('watch').disabled=busy||!!pending;
-  if(busy||pending){
+  $('reset').disabled=!!(busy||vboyWallet.pending||units);
+  $('coin').disabled=!!(busy||vboyWallet.pending||units);
+  $('watch').disabled=busy||!!vboyWallet.pending;
+  if(busy||vboyWallet.pending){
    $('extend').disabled=amountInput.disabled=roundInput.disabled=true;
   }
   const size=nextBuy();
@@ -124,10 +125,8 @@ const broker=(()=>{
   }
   if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
-  if(!busy&&!pending&&!checking){
-   displayTurn();
-   runGoal()
-  }
+  displayTurn();
+  runGoal()
  }
  function init(){
   $('buy').onclick=()=>buttonOrder(true);
@@ -143,10 +142,10 @@ const broker=(()=>{
    if((active&&!position)||(position&&watching())){pause();message('Resume to start the watcher.')}
    render()
   };
-  window.addEventListener('beforeunload',e=>{if(units||busy||pending){e.preventDefault();e.returnValue=''}});
+  window.addEventListener('beforeunload',e=>{if(units||busy||vboyWallet.pending){e.preventDefault();e.returnValue=''}});
  }
  function startRun(){
-  if(busy||checking||pending||!asset||!unlocked()||!vboyWallet.balances||!canPlay())return false;
+  if(busy||checking||vboyWallet.pending||!asset||!unlocked()||!vboyWallet.balances||!canPlay())return false;
   if(!watching())return true;
   if(!run){run={limit:roundLimit,mint,session:vboyWallet.session}}
   return run.session===vboyWallet.session&&run.mint===mint&&run.limit===roundLimit
@@ -185,45 +184,23 @@ const broker=(()=>{
   const usd=String(buying?Number(lamports)/1e9*sol:Number(q.expectedSolLamports)/1e9*sol);
   return {q,usd,sol,roundQuantity,lamports}
  }
- async function reconcile(){
-  const p=pending;
-  if(!p)return;
-  if(!unlocked())return;
-  let item;
+ function walletResult(p,result){
+  dispatched=null;
   try{
-   item=await vboyWallet.receipt(p.signature);
-  }finally{
-   // Retry only the receipt lookup, never the signed order.
-   if(pending===p&&unlocked()&&item?.status!=='confirmed'&&item?.status!=='failed'){
-    clearTimeout(p.timer);
-    p.timer=setTimeout(()=>{
-     if(pending===p&&unlocked())return refreshOrders().catch(e=>message(e.message))
-    },p.delay=Math.min(16000,(p.delay||1000)*2))
-   }
-  }
-  if(item.status==='failed'){
-   pending=null;message('Transaction failed.');return
-  }
-  if(item.status!=='confirmed')return;
-  const d=item.details;
-  const change=d.tokenChanges.find(x=>x.symbol===mint)?.amount;
-  const qty=Math.abs(Number(change)),flow=(Number(d.solChange)-Number(d.fee))*p.sol;
-  let fee=Number(d.fee)*p.sol,feeLamports=raw(d.fee,9);
-  check(Number.isFinite(qty)&&qty>0&&Number.isFinite(fee)&&fee>=0&&Number.isFinite(flow)&&(p.buying?Number(change)>0&&flow<0:Number(change)<0&&flow>0),'Unexpected wallet changes. Check history.');
-  const count=raw(change.replace(/^-/,'') ,p.decimals);
-  check(p.buying||count===p.saleQuantity,'Sale receipt mismatch.');
-  check(p===pending&&unlocked(),'Wallet locked.');
+   if(result.failed){failedQuote=quote?.id;message('Transaction failed.');return}
+   applyFill(p,result)
+  }catch(e){pause();endRun();message(e.message)}
+  finally{render()}
+ }
+ function applyFill(p,{qty,flow,fee,feeLamports,count,changeLamports,fillTime}){
   setMintDecimals(p.decimals);
   const chartCost=-flow-fee-p.rent;
   // Use the same second for the chart and the first eligible post-fill candle.
-  const fillTime=item.blockTime?item.blockTime*1000:Date.now();
   markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
-  let changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
   // Use the entire confirmed net sale, before apportioning the round's P&L.
   allocation=p.buying?null:changeLamports-feeLamports;
   if(p.direct&&(p.buying||!p.roundQuantity)){
    // A wallet-only fill must never start a round or arm the Watcher.
-   pending=null;
    message('Confirmed '+(p.buying?'purchase':'sale')+' · '+mint+'.');
 
    return
@@ -246,7 +223,6 @@ const broker=(()=>{
   recordWalletFill(p.buying,p.buying?changeLamports+feeLamports:changeLamports-feeLamports,gameFlow,p.sol);
   const fill={qty,fee,cost:-flow,proceeds:gameFlow,signature:p.signature,tradePrice:(-flow-fee-p.rent)/qty};
   if(p.buying&&!(fill.tradePrice>0))fill.tradePrice=fill.cost/qty;
-  pending=null;
   if(p.buying)confirmedBuy(p.reason,fill);else confirmedSale(p.reason,p.vote,fill);
   if(!p.direct){wall=Date.now();gameId=quote.id}
   if(!over&&!units&&allocation!==null&&allocation<=0n){stopGame();note='SOL allocation exhausted.'}
@@ -266,13 +242,14 @@ const broker=(()=>{
   try{button.click()}finally{signal=null}
  }
  async function buttonOrder(buying){
-  if($(buying?'buy':'sell').disabled||busy||pending||checking||!asset||!unlocked()||!vboyWallet.balances)return;
+  if($(buying?'buy':'sell').disabled||busy||vboyWallet.pending||checking||!asset||!unlocked()||!vboyWallet.balances)return;
   const decision=signal;
   if(decision&&(decision.buying!==buying||!active||!watching()||!run))return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&allocation===null&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   busy=true;
+  if(decision)dispatched={buying,second:Math.floor(quote.time/1000)};
   message('');
   try{
    let response,orderInfo;
@@ -286,14 +263,13 @@ const broker=(()=>{
    orderInfo={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
    response=await (buying?vboyWallet.buy:vboyWallet.sell)({action:buying?'buy-token':'sell-token',quote:{...q,usd}});
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
-   pending={...orderInfo,signature:response.signature};
-   if(!unlocked())return;
-   await reconcile()
+   vboyWallet.trackOrder({...orderInfo,signature:response.signature},walletResult)
   }catch(e){
-   if(decision&&!pending&&!quoteInterrupted(e)){pause();endRun()}
+   if(!vboyWallet.pending){dispatched=null;if(decision)failedQuote=quote?.id}
+   if(decision&&!vboyWallet.pending&&!quoteInterrupted(e)){pause();endRun()}
    message(e.message)
   }
   finally{busy=false;render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy||!!pending}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return dispatched?.buying},get busy(){return busy||!!vboyWallet.pending}}
 })();

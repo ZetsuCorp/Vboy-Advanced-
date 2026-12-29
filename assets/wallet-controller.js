@@ -58,16 +58,61 @@ const vboyWallet=(()=>{
   displayBalance();
   return balances
  }
- async function receipt(signature){
-  const item=await call(wallet,{action:'order-receipt',signature,mint:asset});
-  check(item.signature===signature,'Receipt mismatch.');
-  if(item.status==='confirmed'){
-   const d=item.details;
-   check(d?.tokenDataAvailable&&d.postSOL!=null&&d.postToken!=null,'Incomplete Solana receipt.');
-   balances={SOL:d.postSOL,[asset]:d.postToken};
-   displayBalance()
+ // One signed order at a time. Poll only its receipt, never resubmit it.
+ let pending=null;
+ function raw(value,d){
+  const [a,b='']=String(value).split('.');
+  check(/^\d+$/.test(a)&&(!b||/^\d+$/.test(b))&&!/[1-9]/.test(b.slice(d)),'Invalid token amount.');
+  return BigInt(a+b.padEnd(d,'0').slice(0,d))
+ }
+
+ function trackOrder(order,done){
+  check(!pending,'Order already pending.');
+  pending={order,done,mint:asset,delay:0};
+  pollReceipt()
+ }
+ async function pollReceipt(){
+  const task=pending;
+  if(!task||task.reading||!unlocked())return;
+  clearTimeout(task.timer);
+  task.reading=true;
+  const p=task.order;
+  let result;
+  try{
+   const item=await call(wallet,{action:'order-receipt',signature:p.signature,mint:task.mint});
+   check(item.signature===p.signature&&task.mint===asset,'Receipt mismatch.');
+   if(item.status==='failed'){
+    result={failed:true}
+   }else if(item.status==='confirmed'){
+    const d=item.details;
+    check(d?.tokenDataAvailable&&d.postSOL!=null&&d.postToken!=null,'Incomplete Solana receipt.');
+    const change=d.tokenChanges.find(x=>x.symbol===task.mint)?.amount;
+    const qty=Math.abs(Number(change)),flow=(Number(d.solChange)-Number(d.fee))*p.sol;
+    const fee=Number(d.fee)*p.sol,feeLamports=raw(d.fee,9);
+    check(Number.isFinite(qty)&&qty>0&&Number.isFinite(fee)&&fee>=0&&Number.isFinite(flow)&&(p.buying?Number(change)>0&&flow<0:Number(change)<0&&flow>0),'Unexpected wallet changes. Check history.');
+    const count=raw(change.replace(/^-/,'') ,p.decimals);
+    check(p.buying||count===p.saleQuantity,'Sale receipt mismatch.');
+    const changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
+    const fillTime=item.blockTime?item.blockTime*1000:Date.now();
+    balances={SOL:d.postSOL,[asset]:d.postToken};
+    displayBalance();
+    result={qty,flow,fee,feeLamports,count,changeLamports,fillTime}
+   }
+  }catch(e){
+   if(unlocked())message(e.message)
+  }finally{
+   task.reading=false
   }
-  return item
+  if(task!==pending)return;
+  if(!result){
+   if(unlocked()){
+    task.delay=Math.min(16000,(task.delay||1000)*2);
+    task.timer=setTimeout(pollReceipt,task.delay)
+   }
+   return
+  }
+  pending=null;
+  task.done(p,result)
  }
  async function refresh(){
   const current=version;
@@ -140,6 +185,6 @@ const vboyWallet=(()=>{
   quote:body=>call('vboy-advanced-quote',body),
   buy:body=>call(wallet,body),
   sell:body=>call('vboy-advanced-sale',body),
-  receipt
+  trackOrder,pollReceipt,get pending(){return !!pending}
  }
 })();

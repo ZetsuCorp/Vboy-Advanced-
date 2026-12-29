@@ -224,7 +224,7 @@ function streamChart(pair,decimals){
   if(!simulated)q.marketCapUsd=reportedCap(source);
   ingest([q],true);
   // Let the existing controller act on this tick before the next paint.
-  if(active&&position&&watching()&&!broker.busy){if(simulated)displayTurn();broker.render()}
+  if(active&&position&&watching()&&(!simulated||!broker.busy)){if(simulated)displayTurn();broker.render()}
   refresh()
  }
  function parallel(primary,url,relay=false){
@@ -1067,7 +1067,7 @@ function displayGoal(holding){
  $('goalVoter').className=buy?'lit':''
 }
 function displayTurn(){
- const holding=units>0||chartFills.at(-1)?.buy;
+ const holding=broker.sellTurn??(units>0||chartFills.at(-1)?.buy);
  if(simulated)displayGoal(holding);
  const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
