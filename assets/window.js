@@ -583,10 +583,20 @@ $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
 // Real Goal is display-only. Repeated swaps update the same one-second candle.
 let goalCounter=null;
+const goalSampleSize=25;
+function displayGoalTiming(times){
+ const label=$('goalTimeBetween');
+ if(!label)return;
+ // The 25 most recent red candles span 24 intervals.
+ label.textContent=times.length<goalSampleSize
+  ? times.length+' / '+goalSampleSize+' red'
+  : ((times.at(-1)-times.at(-goalSampleSize))/(goalSampleSize-1)).toFixed(2)+' s'
+}
 function startGoalCount(){
  const last=chartBars().at(-1);
  const after=last?.t??Math.floor(feedNow()/1000)-1;
- goalCounter={after,second:after,reds:goalCounter?.reds??0,base:0};
+ goalCounter={after,second:after,reds:goalCounter?.reds??0,base:0,times:goalCounter?.times??[]};
+ displayGoalTiming(goalCounter.times);
  put('goalCounts',goalCounter.reds+' red')
 }
 function countGoalCandle(bar){
@@ -598,10 +608,16 @@ function countGoalCandle(bar){
  }
  if(bar.c>bar.o)count.base=0;
  count.reds=count.base+(bar.c<bar.o?1:0);
- put('goalCounts',count.reds+' red')
+ put('goalCounts',count.reds+' red');
+ // Keep one extra timestamp so a live candle changing color restores the prior sample.
+ const times=count.times;
+ if(times.at(-1)===bar.t)times.pop();
+ if(bar.c<bar.o)times.push(bar.t);
+ if(times.length>goalSampleSize+1)times.shift();
+ displayGoalTiming(times)
 }
 function reset(){
- if(!simulated){goalCounter=null;put('goalCounts','')}
+ if(!simulated){goalCounter=null;put('goalCounts','');displayGoalTiming([])}
  chartFills.length=0;
  firstMovePrice=0;
  capturedWindow=null;
