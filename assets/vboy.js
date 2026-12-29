@@ -74,7 +74,10 @@ const broker=(()=>{
  let lastGoalTrade=null,failedQuote=null;
  function protectEntry(q,sol){
   const last=chartFills.at(-1);
-  if(!last?.buy||!(price>=last.price))return true;
+  if(!last?.buy)return false;
+  const range=last.range??capturedWindow;
+  if(!range||price<range.low||price>range.high)return false;
+  if(price<last.price)return true;
   if(!q)return false;
   const qty=Number(q.inputTokenRaw)/10**q.tokenDecimals;
   return Number(q.minSolLamports)/1e9*sol/qty<last.price
@@ -85,7 +88,7 @@ const broker=(()=>{
   let reason='';
   if(range&&price>0&&quote&&failedQuote!==quote.id&&lastGoalTrade!==quote.id){
    if(!holding&&price<=range.low)reason='Window LOW';
-   else if(holding&&price<range.low&&!protectEntry())reason='Below window LOW';
+   else if(holding&&price<range.low)reason='Below window LOW';
    else if(holding&&price>=range.high&&!protectEntry())reason='Window HIGH'
   }
   put('goalCounts',range?(holding?'HIGH / < LOW':'≤ LOW'):'');
@@ -189,7 +192,6 @@ const broker=(()=>{
  function applyFill(p,{qty,flow,fee,feeLamports,count,changeLamports,fillTime}){
   setMintDecimals(p.decimals);
   const chartCost=-flow-fee-p.rent;
-  if(p.direct&&p.buying)updateCapture(chartData(),true);
   markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
   // Use the entire confirmed net sale, before apportioning the round's P&L.
   allocation=p.buying?null:changeLamports-feeLamports;
