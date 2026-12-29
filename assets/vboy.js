@@ -181,7 +181,7 @@ const broker=(()=>{
  function walletResult(p,result){
   dispatched=null;
   try{
-   if(result.failed){if(p.buying)updateCapture();failedQuote=quote?.id;message('Transaction failed.');return}
+   if(result.failed){failedQuote=quote?.id;message('Transaction failed.');return}
    applyFill(p,result)
   }catch(e){pause();endRun();message(e.message)}
   finally{render()}
@@ -189,8 +189,7 @@ const broker=(()=>{
  function applyFill(p,{qty,flow,fee,feeLamports,count,changeLamports,fillTime}){
   setMintDecimals(p.decimals);
   const chartCost=-flow-fee-p.rent;
-  if(p.direct&&p.buying)updateCapture(chartData(),true);
-  markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
+  markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime,p.signature);
   // Use the entire confirmed net sale, before apportioning the round's P&L.
   allocation=p.buying?null:changeLamports-feeLamports;
   if(p.direct&&(p.buying||!p.roundQuantity)){
@@ -263,7 +262,7 @@ const broker=(()=>{
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
    vboyWallet.trackOrder({...orderInfo,signature:response.signature},walletResult)
   }catch(e){
-   if(!vboyWallet.pending){dispatched=null;if(decision){if(buying)updateCapture();failedQuote=quote?.id}}
+   if(!vboyWallet.pending){dispatched=null;if(decision){failedQuote=quote?.id}}
    if(decision&&!vboyWallet.pending&&!quoteInterrupted(e)){pause();endRun()}
    message(e.message)
   }

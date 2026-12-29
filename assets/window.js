@@ -677,7 +677,7 @@ function accept(q){
  const data=chartData();
  price=data.bars.at(-1).c;
  moves.push(m);moves=moves.slice(-12);series.push(price);series=series.slice(-85);
- if(active&&position){updateCapture(data);onChartUpdate(data,m)}
+ if(active&&position)onChartUpdate(data,m)
 }
 function onChartUpdate(data,m){
  const close=data.bars.at(-1),q=data.swaps[close.last];
@@ -743,14 +743,24 @@ const captureSize=5;
 function captureCount(){
  return Math.min(captureSize,chartData().swaps.length)
 }
-function updateCapture(data=chartData(),manualBuy=false){
- const last=chartFills.at(-1);
- const frozen=units>0||last?.buy||(!simulated&&broker.sellTurn===true);
- if(!pool||(!manualBuy&&frozen&&capturedWindow))return;
- if(data.swaps.length<captureSize){capturedWindow=null;return}
- const prices=data.swaps.slice(-captureSize).map(q=>q.p);
- capturedWindow={low:Math.min(...prices),high:Math.max(...prices)};
- if(!manualBuy&&last?.buy&&!last.range)last.range={...capturedWindow}
+function updateCapture(){
+ if(!pool||capturedWindow)return;
+ const {swaps}=chartData();
+ if(swaps.length<captureSize)return;
+ const prices=swaps.slice(-captureSize).map(q=>q.p);
+ capturedWindow={low:Math.min(...prices),high:Math.max(...prices)}
+}
+function captureBuy(price,time,signature){
+ const {swaps}=chartData();
+ // Prefer the trade's position in the feed, including within the same second.
+ let end=signature?swaps.findLastIndex(q=>q.signature===signature||q.key===signature):-1;
+ if(end<0){
+  end=swaps.length;
+  while(end&&swaps[end-1].time>=time)end--
+ }
+ const prices=swaps.slice(Math.max(0,end-captureSize+1),end).map(q=>q.p);
+ prices.push(price);
+ capturedWindow={low:Math.min(...prices),high:Math.max(...prices)}
 }
 function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const n=Math.min(block.size,Math.floor(last/2));
@@ -793,7 +803,7 @@ function confirmedSale(reason,vote,fill){
  const peakNet=held*high*(1-feeRate())-stake;
  const sale=sell(fill),net=realized+sale;
  observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:fees-beforeFee});
- rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;updateCapture();
+ rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;
  if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
  const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  if(!simulated&&active&&watching())startObservedRound();
@@ -839,12 +849,12 @@ function secondCandles(swaps){
 }
 // Chart annotations use the existing active-second time axis, never a trading timer.
 const chartFills=[];
-function markChartFill(buy,price,time){
+function markChartFill(buy,price,time,signature){
  if(!(price>0&&Number.isFinite(price)))return;
  const t=Math.floor((time||quote?.time||Date.now())/1000);
+ if(buy)captureBuy(price,time||quote?.time||Date.now(),signature);
  const range=capturedWindow?{high:capturedWindow.high,low:capturedWindow.low}:null;
  chartFills.push({buy,price,t,range});
- if(!buy)updateCapture()
 }
 function chartAnnotations(visible){
  const first=visible[0].t;
