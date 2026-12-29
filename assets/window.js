@@ -743,11 +743,14 @@ const captureSize=5;
 function captureCount(){
  return Math.min(captureSize,chartData().swaps.length)
 }
-function updateCapture(data=chartData()){
- if(!pool||units>0||chartFills.at(-1)?.buy||(!simulated&&broker.sellTurn===true))return;
+function updateCapture(data=chartData(),manualBuy=false){
+ const last=chartFills.at(-1);
+ const frozen=units>0||last?.buy||(!simulated&&broker.sellTurn===true);
+ if(!pool||(!manualBuy&&frozen&&capturedWindow))return;
  if(data.swaps.length<captureSize){capturedWindow=null;return}
  const prices=data.swaps.slice(-captureSize).map(q=>q.p);
- capturedWindow={low:Math.min(...prices),high:Math.max(...prices)}
+ capturedWindow={low:Math.min(...prices),high:Math.max(...prices)};
+ if(!manualBuy&&last?.buy&&!last.range)last.range={...capturedWindow}
 }
 function estimate(last,at,side=dir,edge=side<0?low:high,mark=price){
  const n=Math.min(block.size,Math.floor(last/2));
@@ -855,7 +858,7 @@ function chartAnnotations(visible){
   fills.push({...f,index})
  }
  const prior=fills.find(f=>f.range);
- const range=capturedWindow||prior?.range;
+ const range=capturedWindow||(chartFills.at(-1)?.buy?null:prior?.range);
  return {fills,range}
 }
 let animateChart=0;

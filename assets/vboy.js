@@ -189,6 +189,7 @@ const broker=(()=>{
  function applyFill(p,{qty,flow,fee,feeLamports,count,changeLamports,fillTime}){
   setMintDecimals(p.decimals);
   const chartCost=-flow-fee-p.rent;
+  if(p.direct&&p.buying)updateCapture(chartData(),true);
   markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
   // Use the entire confirmed net sale, before apportioning the round's P&L.
   allocation=p.buying?null:changeLamports-feeLamports;
