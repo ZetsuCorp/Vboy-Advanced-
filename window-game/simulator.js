@@ -75,25 +75,12 @@ const broker=(()=>{
  }
  function pause(){active=recovering=false;paused=!!position}
  let lastGoalTrade=null,buySecond=null;
- function runGoal(){
-  const holding=rawHeld>0n;
-  let reason='';
-  if(holding){
-   const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
-   const red=bars.filter(b=>b.c<b.o).length;
-   const green=bars.filter(b=>b.c>b.o).length;
-   put('goalCounts',red+' red · '+green+' green');
-   const current=bars.at(-1),move=goalMove();
-   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
-   else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
-   put('goalSignal',reason?'SELL':'SELL MODE');
-   $('goalVoter').className=reason?'lit':''
-  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
-  if(!reason||!active||!position||!run||!watching()||busy||checking||
-     !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
+ function dispatchGoal(buying,reason){
   lastGoalTrade=quote.id;
-  pressButton(!holding,reason)
+  pressButton(buying,reason)
+ }
+ function runGoal(){
+  runWatcherGoal(rawHeld,buySecond,run,busy,checking,lastGoalTrade,dispatchGoal)
  }
  function controls(){
   displayGame();
