@@ -360,19 +360,46 @@ function feedStatus(){
  if(!opening||dateKey!==dayKey(feedNow()))return historyNote||'Loading today’s opening price…';
  return 'Watching the market'
 }
-async function displayMarketCap(value){
- let cap=Number(value);
- const valid=()=>Number.isFinite(cap)&&cap>0;
- if(!valid()){
-  put('poolInfo','Market Cap —');
-  try{
-   const response=await fetch('https://api.dexscreener.com/token-pairs/v1/solana/'+mint,{signal:AbortSignal.timeout(10000)});
-   if(!response.ok)return;
-   const pairs=await response.json();
-   cap=Number(pairs.find(p=>p.chainId==='solana'&&p.baseToken?.address===mint&&Number(p.marketCap)>0)?.marketCap);
-  }catch{return}
+// Use the cap and USD price from the same snapshot to estimate circulating supply.
+let capSupply=0,capSnapshot=0,capSource='',capRefreshAt=0,capLoading=false;
+function setCapSnapshot(value,usd,source){
+ const amount=Number(value),rate=Number(usd),supply=amount/rate;
+ if(!(amount>0&&rate>0&&supply>0&&Number.isFinite(supply)))return false;
+ capSupply=supply;capSnapshot=amount;capSource=source;
+ return true
+}
+function displayMarketCap(){
+ if(!pool)return;
+ const mark=price||quote?.p;
+ const amount=mark>0&&capSupply?mark*capSupply:capSnapshot;
+ const label=Number.isFinite(amount)&&amount>0?'Market Cap $'+Math.round(amount).toLocaleString('en-US'):'Market Cap —';
+ const el=$('poolInfo');
+ if(el.textContent!==label)el.textContent=label;
+}
+async function refreshMarketCap(){
+ if(!pool||capLoading||Date.now()<capRefreshAt)return;
+ capLoading=true;
+ let updated=false;
+ try{
+  if(capSource==='GeckoTerminal'){
+   try{
+    const token=(await request('tokens/'+mint)).data.attributes;
+    updated=setCapSnapshot(token.market_cap_usd,token.price_usd,'GeckoTerminal');
+   }catch{}
+  }
+  if(!updated){
+   const response=await fetch('https://api.dexscreener.com/token-pairs/v1/solana/'+mint,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+   if(response.ok){
+    const pairs=(await response.json()).filter(p=>p.chainId==='solana'&&p.baseToken?.address===mint);
+    const match=pairs.find(p=>p.pairAddress===pool);
+    updated=[match,...pairs].some(p=>p&&setCapSnapshot(p.marketCap,p.priceUsd,'DexScreener'));
+   }
+  }
+ }catch{}finally{
+  capRefreshAt=Date.now()+(updated?60000:30000);
+  capLoading=false;
+  displayMarketCap()
  }
- if(valid())put('poolInfo','Market Cap $'+Math.round(cap).toLocaleString('en-US'))
 }
 async function resolveMint(){
  try{
@@ -387,7 +414,9 @@ async function resolveMint(){
   put('market',coin+' / USD');put('pairName',a.name);put('footPair',coin+' · Solana');
   put('selection',[t.name||coin,a.name,venue,'Solana'].join(' · '));
   poolLiquidity=Number(a.reserve_in_usd);
-  displayMarketCap(t.market_cap_usd??(leg==='base'?a.market_cap_usd:null));
+  if(setCapSnapshot(t.market_cap_usd,t.price_usd,'GeckoTerminal')||
+     (leg==='base'&&setCapSnapshot(a.market_cap_usd,a.base_token_price_usd,'GeckoTerminal')))capRefreshAt=Date.now()+60000;
+  displayMarketCap();refreshMarketCap();
   $('tradesLink').href='https://www.geckoterminal.com/solana/pools/'+pool;
   if(/^https:\/\//i.test(t.image_url)){const img=$('logo');img.onload=()=>img.hidden=false;img.src=t.image_url}
   feedNote='';streamChart(x,new Map((r.included||[]).map(t=>[t.id.replace(/^solana_/,''),t.attributes.decimals])));historyData();render()
@@ -1048,6 +1077,7 @@ function render(){
  const ok=ready(),n=rows.length,d=position?dir:pick||(ok?call():0),ref=dir<0?high:entry,p=position?dir*(price-ref)/ref:0,f=units?units*price-stake:0,e=cap+f-startingAmount;
  put('status',live()?(simulated?'● Live prices · Fake SOL':'● Solana · wallet'):!mint?'Solana':pool?'Solana · Waiting':'Solana · Mint lookup','tag '+(live()?'g':'y'));
  put('balance',invalidAmount?'—':'$'+(cap+f).toFixed(4));put('goalDelta',goalText(e));put('earned',money(e),'big '+col(e));put('rounds',n+' / '+(invalidRounds?'—':roundLimit));put('wins',rows.filter(r=>r.net>0).length+' profitable');put('total',clock(total));
+ displayMarketCap();
  put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');const move=goalMove();
  put('change',move===null?'—':pct(move),'big '+col(move));
  put('stamp',quote?'Latest swap · '+new Date(quote.time).toLocaleTimeString('en-US',{timeZone:zone})+' ET':'Waiting for a timestamped trade');
@@ -1103,7 +1133,7 @@ function advanceClock(at){
  total+=seconds;wall=at
 }
 function update(){
- let now=Date.now();drain();
+ let now=Date.now();drain();refreshMarketCap();
  startObservedRound();
  advanceClock(now);
  if(!historyBusy&&(now-historyStamp>300000||dateKey!==dayKey(feedNow()))&&now-lastHistoryTry>12000){lastHistoryTry=now;historyData()}
