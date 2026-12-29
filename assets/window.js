@@ -1002,13 +1002,26 @@ function graph(id,a,mini){
 function goalMove(){
  return units>0&&entry>0&&price>0?(price-entry)/entry*100:null
 }
+// Only the uninterrupted run ending at the latest chart candle counts.
+function goalRun(bars,after=-Infinity){
+ const last=bars.at(-1);
+ let red=0,green=0;
+ for(let i=bars.length-1;i>=0&&bars[i].t>after;i--){
+  const b=bars[i];
+  if(last.c>last.o&&b.c>b.o)green++;
+  else if(last.c<last.o&&b.c<b.o)red++;
+  else break
+ }
+ return {red,green}
+}
 function displayGoal(holding){
- const bars=chartBars().slice(-5);
- // Match the chart's body color, including the live candle.
- const red=bars.filter(b=>b.c<b.o).length;
- const green=bars.filter(b=>b.c>b.o).length;
+ const bars=simulated?chartBars().slice(-5):chartBars();
+ const {red,green}=simulated?{
+  red:bars.filter(b=>b.c<b.o).length,
+  green:bars.filter(b=>b.c>b.o).length
+ }:goalRun(bars);
  const current=bars.at(-1);
- const buy=!holding&&bars.length===5&&red>=3&&current.c<current.o;
+ const buy=!holding&&(simulated?bars.length===5&&red>=3&&current.c<current.o:green===3);
  $('goalCounts').textContent=bars.length?red+' red · '+green+' green':'';
  $('goalSignal').textContent=buy?'BUY':'';
  $('goalVoter').className=buy?'lit':''

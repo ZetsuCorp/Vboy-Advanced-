@@ -73,15 +73,12 @@ const broker=(()=>{
  }
  let lastGoalTrade=null,lastRejected=null,buySecond=null;
  function goalState(){
-  const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
-  const red=bars.filter(b=>b.c<b.o).length;
-  const green=bars.filter(b=>b.c>b.o).length;
-  const current=bars.at(-1);
+  const {red,green}=goalRun(chartBars(),buySecond);
   let reason='';
-  if(current&&current.c>current.o){
+  if(red===3)reason='Goal · three consecutive red';
+  else if(green>0){
    const move=goalMove();
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-   else if(green>=4)reason='Goal · four or more green';
   }
   return {reason,red,green}
  }
@@ -94,7 +91,7 @@ const broker=(()=>{
    put('goalCounts',state.red+' red · '+state.green+' green');
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
-  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
+  }else if($('goalSignal').textContent==='BUY')reason='Goal · three consecutive green';
   if(!reason||!active||!position||!run||!watching()||busy||checking||
      !quote||lastRejected===quote.id||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
