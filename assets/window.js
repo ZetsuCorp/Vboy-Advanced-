@@ -611,13 +611,14 @@ $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
 // FORCAST uses the same first-red timestamps as GOAL.
 const forcastPanel=simulated?null:$('forcastVoter');
-let forcastTimer,forcastAt=null;
+let forcastTimer,forcastAt=null,forcastTriggered=false;
 function forcastEnabled(){
  return active&&watching()&&!units&&!chartFills.at(-1)?.buy
 }
 function clearForcast(){
  clearTimeout(forcastTimer);
  forcastAt=null;
+ forcastTriggered=false;
  forcastPanel.classList.remove('lit');
  put('forcastAverage','—');put('forcastLeft','—');put('forcastSignal','')
 }
@@ -629,7 +630,14 @@ function showForcast(){
  forcastPanel.classList.toggle('lit',buy);
  put('forcastSignal',buy?'BUY':'');
  put('forcastLeft',(Math.max(0,remaining)/1000).toFixed(3)+'s');
- if(!buy)forcastTimer=setTimeout(showForcast,Math.min(50,Math.ceil(remaining)))
+ if(!buy){
+  forcastTimer=setTimeout(showForcast,Math.min(50,Math.ceil(remaining)));
+  return
+ }
+ // Use the existing wallet button once per qualifying signal. Only a receipt changes the turn.
+ if(forcastTriggered||broker.busy||$('buy').disabled)return;
+ forcastTriggered=true;
+ $('buy').click()
 }
 function updateForcast(count,bar){
  if(!forcastPanel)return;
@@ -1186,8 +1194,9 @@ function render(){
  put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
  let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
  $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());
- put('play',active||recovering?'Ⅱ Pause':paused?'▶ Resume':'▶ Play');
- put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · '+(simulated?'Fake SOL':'Wallet')+' · '+broker.mode()+'.');
+ const playLabel=paused?'▶ Resume':'▶ Play';
+ put('play',active||recovering?'Ⅱ Pause':playLabel+(!simulated&&watching()&&!chartFills.at(-1)?.buy?' · Auto BUY':''));
+ put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · '+(simulated?'Fake SOL':'Wallet')+' · '+(!simulated&&watching()?'FORCAST auto BUY · manual SELL':broker.mode())+'.');
  $('moves').innerHTML=Array.from({length:12},(_,i)=>{let m=moves[i];return '<span class="tile '+(m?col(m):'')+'">'+(m?m>0?'↑':'↓':m===0?'–':'·')+'</span>'}).join('');
  const b=block||{up:0,down:0,flat:0,n:0,size:0};
  put('rolling',tail||quote?tape.length.toLocaleString():'—');
