@@ -1068,13 +1068,13 @@ function displayGoal(holding){
  $('goalVoter').className=buy?'lit':''
 }
 function displayTurn(){
- const holding=units>0||chartFills.at(-1)?.buy;
+ const holding=broker.sellTurn??(units>0||chartFills.at(-1)?.buy);
  displayGoal(holding);
  const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
  panel.dataset.side=side;
  panel.children[0].textContent=side==='SELL'?'🔴 SELL TURN':'🟢 BUY TURN';
- panel.children[1].textContent=side==='SELL'?'— Currently holding.':'— Waiting to purchase.'
+ panel.children[1].textContent=side==='SELL'?(simulated?'— Currently holding.':'— Waiting to sell.'):'— Waiting to purchase.'
 }
 function render(){
  if(simulated||!broker.busy)displayTurn();

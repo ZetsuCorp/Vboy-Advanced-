@@ -77,28 +77,35 @@ const broker=(()=>{
   if(price<=capturedWindow.low)return 'LOW';
   return !buying&&price>=capturedWindow.high?'HIGH':''
  }
+ function switchTurn(sellTurn){
+  if(!run)return;
+  run.sellTurn=sellTurn;
+  run.goal=null;
+  lastGoalTrade=quote?.id
+ }
  function runGoal(){
-  const holding=rawHeld>0n;
+  const holding=run?.sellTurn??(rawHeld>0n);
   let reason='';
   if(holding){
-   const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
+   const bars=buySecond==null?[]:chartBars().slice(-5).filter(b=>b.t>buySecond);
    const red=bars.filter(b=>b.c<b.o).length;
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
-   const current=bars.at(-1),move=goalMove();
+   const current=bars.at(-1),move=buySecond==null?null:goalMove();
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
    else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
    put('goalSignal','SELL MODE');
    $('goalVoter').className=''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
-  if(!active||!position||!run||!watching()||busy||pending||checking||
-     !quote||rows.length>=run.limit||(!holding&&chartFills.at(-1)?.buy))return;
+  if(!active||!position||!run||!watching()||
+     !quote||rows.length>=run.limit||(!holding&&chartFills.at(-1)?.buy&&!busy&&!pending))return;
   // Keep the first qualifying GOAL for this turn, even if later candles change.
   if(!run.goal&&reason&&lastGoalTrade!==quote.id)run.goal=reason;
   if(!run.goal)return;
   put('goalSignal',holding?'SELL':'BUY');
   $('goalVoter').className='lit';
+  if(busy||pending||checking)return;
   const edge=windowEdge(!holding);
   if(!edge||lastGoalTrade===quote.id)return;
   lastGoalTrade=quote.id;
@@ -128,8 +135,8 @@ const broker=(()=>{
   }
   if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
 
-  if(!busy&&!pending&&!checking){
-   if(rawHeld===0n)displayTurn();
+  if((!busy&&!pending&&!checking)||run?.sellTurn!=null){
+   displayTurn();
    runGoal()
   }
  }
@@ -233,6 +240,7 @@ const broker=(()=>{
    }
   }
   if(item.status==='failed'){
+   if(!p.direct)switchTurn(!p.buying);
    pending=null;message('Transaction failed.');return
   }
   if(item.status!=='confirmed')return;
@@ -248,8 +256,7 @@ const broker=(()=>{
   const chartCost=-flow-fee-p.rent;
   // Use the same second for the chart and the first eligible post-fill candle.
   const fillTime=item.blockTime?item.blockTime*1000:Date.now();
-  if(run)run.goal=null;
-  lastGoalTrade=quote?.id;
+  if(p.direct)switchTurn(null);
   markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
   if(p.direct&&(p.buying||!p.roundQuantity)){
    manualPosition=p.buying?manualPosition+count:0n;
@@ -322,15 +329,15 @@ const broker=(()=>{
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  busy=true;message('');render();
+  busy=true;
+  if(decision)switchTurn(buying);
+  message('');render();
   try{
    let response,orderInfo;
    const {q,usd,sol,roundQuantity}=await quoteOrder(buying);
    if(decision){
     check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
     check(ready(),'Chart unavailable.');
-    // The chart can move back inside the window while the wallet quotes.
-    if(!run.goal||!windowEdge(buying))return;
    }
    check(unlocked()&&Date.now()<q.expiresAt,'Quote or PIN expired. Request a new quote.');
    orderInfo={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
@@ -340,10 +347,11 @@ const broker=(()=>{
    if(!unlocked())return;
    await reconcile()
   }catch(e){
+   if(decision&&!pending)switchTurn(!buying);
    if(decision&&!pending&&!quoteInterrupted(e)){pause();endRun()}
    message(e.message)
   }
   finally{busy=false;render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy||!!pending}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return run?.sellTurn},get busy(){return busy||!!pending}}
 })();
