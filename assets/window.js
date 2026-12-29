@@ -25,7 +25,7 @@ function normalize(row){
  if(!row.id||!Number.isFinite(time)||time>Date.now()+5000||!Number.isFinite(p)||p<=0)throw Error('Incomplete trade record');
  const usd=Number(a.volume_in_usd);
  const flow=Number.isFinite(usd)&&usd>0?(a.to_token_address===mint?usd:-usd):0;
- return {key:row.id,signature:a.tx_hash,time,p,flow}
+ return {key:row.id,signature:a.tx_hash,time,p,flow,marketCapUsd:reportedCap(a)}
 }
 // A response can omit the last ID or arrive out of order. Join batches by
 // any shared swap, retaining disconnected batches until they overlap or age out.
@@ -96,6 +96,7 @@ function drain(){
  while(queue.length&&queue[0].time<=now){
   const q=queue.shift();
   q.id=++seq;
+  if(!simulated&&displayMarketCap(q.marketCapUsd))capQuoteId=q.id;
   if(quote)accept(q);
   else {quote=q;price=q.p;series=[price];tape.push(q)}
  }
@@ -217,9 +218,10 @@ function streamChart(pair,decimals){
  let decode,latestSlot=0;
  const extras=new Set();
  function known(key){return tape.some(s=>s.key===key||s.signature===key)||queue.some(s=>s.key===key||s.signature===key)}
- function publish(q,slot){
+ function publish(q,slot,source){
   if(!q||known(q.key)||slot<latestSlot||q.time<(quote?.time||0))return;
   latestSlot=slot;
+  if(!simulated)q.marketCapUsd=reportedCap(source);
   ingest([q],true);
   // Let the existing controller act on this tick before the next paint.
   if(active&&position&&watching()&&!broker.busy){displayTurn();broker.render()}
@@ -248,7 +250,7 @@ function streamChart(pair,decimals){
    const v=result.value,slot=result.context?.slot;
    if(!v||v.err||!Number.isSafeInteger(slot)||slot<latestSlot||known(v.signature))return;
    if(Date.now()-rateAt>30000)updateRate();
-   publish(decode(v,usd),slot)
+   publish(decode(v,usd),slot,v)
   };
   fast.onclose=()=>{
    clearTimeout(timer);
@@ -305,7 +307,7 @@ function streamChart(pair,decimals){
    if(decode){
     if(slot<latestSlot||known(key))return;
     const q=decode(v,usd);
-    if(q){publish(q,slot);return}
+    if(q){publish(q,slot,v);return}
     // Ignore unrelated instructions on complete logs. Retain RPC for truncated events.
     if(v.logs?.length&&!v.logs.some(l=>l.includes('Log truncated')||/^Program log: Instruction: (Buy|Sell)/.test(l)))return
    }
@@ -323,7 +325,7 @@ function streamChart(pair,decimals){
     if(!tx){if(!decode)ws.close();return}
     retry=1000;
     const q=poolSwap(tx,other,state,usd);
-    publish(q,slot)
+    publish(q,slot,tx)
    }).catch(()=>ws.close())
   };
   ws.onclose=()=>{
@@ -371,9 +373,17 @@ function displayMarketCap(value){
  lastCapAt=Date.now();
  return true
 }
-// The live chart uses only the reported cap for its exact Solana pool and mint.
+// Prefer an explicit USD cap carried with the selected token's chart data.
+let capQuoteId=null;
+function reportedCap(row){
+ if(simulated||!row)return;
+ const token=row.mint??row.token_address;
+ if(token?token!==mint:leg!=='base')return;
+ return row.market_cap_usd??row.marketCapUsd
+}
 async function refreshLiveCap(){
- if(!pool||capLoading||Date.now()<capRefreshAt)return;
+ if(!pool||capLoading||Date.now()<capRefreshAt||quote?.id===capQuoteId||(!quote&&lastCapAt))return;
+ const before=capQuoteId;
  capLoading=true;
  capRefreshAt=Date.now()+1000;
  try{
@@ -381,10 +391,11 @@ async function refreshLiveCap(){
   if(response.ok){
    const {pairs}=await response.json();
    const pair=pairs?.find(p=>p.chainId==='solana'&&p.pairAddress===pool&&p.baseToken?.address===mint);
-   if(displayMarketCap(pair?.marketCap))return
+   if(before!==capQuoteId||displayMarketCap(pair?.marketCap))return
   }
  }catch{}finally{capLoading=false}
- put('poolInfo','Market Cap —')
+ if(before===capQuoteId&&!lastCapAt)put('poolInfo','Market Cap —')
+ else if(before===capQuoteId&&lastCapAt)$('poolInfo').textContent=$('poolInfo').textContent.replace(/^Market Cap /,'Last reported cap ')
 }
 async function refreshMarketCap(){
  if(!simulated)return refreshLiveCap();
@@ -425,8 +436,7 @@ async function resolveMint(){
   put('market',coin+' / USD');put('pairName',a.name);put('footPair',coin+' · Solana');
   put('selection',[t.name||coin,a.name,venue,'Solana'].join(' · '));
   poolLiquidity=Number(a.reserve_in_usd);
-  if(!simulated)put('poolInfo','Market Cap —');
-  else if(!displayMarketCap(t.market_cap_usd)&&!(leg==='base'&&displayMarketCap(a.market_cap_usd)))put('poolInfo','Market Cap —');
+  if(!displayMarketCap(t.market_cap_usd)&&!(leg==='base'&&displayMarketCap(a.market_cap_usd)))put('poolInfo','Market Cap —');
   refreshMarketCap();
   $('tradesLink').href='https://www.geckoterminal.com/solana/pools/'+pool;
   if(/^https:\/\//i.test(t.image_url)){const img=$('logo');img.onload=()=>img.hidden=false;img.src=t.image_url}
