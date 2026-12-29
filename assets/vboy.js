@@ -290,6 +290,7 @@ const broker=(()=>{
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&allocation===null&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
+  const sellGoal=decision&&!buying?run.goal:null;
   busy=true;
   if(decision)switchTurn(buying);
   message('');render();
@@ -299,6 +300,12 @@ const broker=(()=>{
    if(decision){
     check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
     check(ready(),'Chart unavailable.');
+    const range=run.previousWindow;
+    if(!buying&&range&&price>range.low&&price<range.high&&price<entry){
+     switchTurn(true);
+     run.goal=sellGoal;
+     return
+    }
    }
    check(unlocked()&&Date.now()<q.expiresAt,'Quote or PIN expired. Request a new quote.');
    orderInfo={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
