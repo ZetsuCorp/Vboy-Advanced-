@@ -72,12 +72,15 @@ const broker=(()=>{
   active=recovering=false;paused=!!position;
  }
  let lastGoalTrade=null,failedQuote=null;
- function protectEntry(){
+ function protectEntry(q,sol){
   const last=chartFills.at(-1);
-  return !last?.buy||!(price>=last.price)
+  if(!last?.buy||!(price>=last.price))return true;
+  if(!q)return false;
+  const qty=Number(q.inputTokenRaw)/10**q.tokenDecimals;
+  return Number(q.minSolLamports)/1e9*sol/qty<last.price
  }
  function runGoal(){
-  const holding=broker.sellTurn;
+  const holding=dispatched?.buying??(rawHeld>0n);
   const range=capturedWindow;
   let reason='';
   if(range&&price>0&&quote&&failedQuote!==quote.id&&lastGoalTrade!==quote.id){
@@ -178,7 +181,7 @@ const broker=(()=>{
  function walletResult(p,result){
   dispatched=null;
   try{
-   if(result.failed){failedQuote=quote?.id;message('Transaction failed.');return}
+   if(result.failed){if(p.buying)updateCapture();failedQuote=quote?.id;message('Transaction failed.');return}
    applyFill(p,result)
   }catch(e){pause();endRun();message(e.message)}
   finally{render()}
@@ -186,10 +189,11 @@ const broker=(()=>{
  function applyFill(p,{qty,flow,fee,feeLamports,count,changeLamports,fillTime}){
   setMintDecimals(p.decimals);
   const chartCost=-flow-fee-p.rent;
-  markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime,p.signature);
+  if(p.direct&&p.buying)updateCapture(chartData(),true);
+  markChartFill(p.buying,(p.buying?(chartCost>0?chartCost:-flow):flow)/qty,fillTime);
   // Use the entire confirmed net sale, before apportioning the round's P&L.
   allocation=p.buying?null:changeLamports-feeLamports;
-  if((p.direct&&p.buying)||(!p.buying&&!p.roundQuantity)){
+  if(p.direct&&(p.buying||!p.roundQuantity)){
    // A wallet-only fill must never start a round or arm the Watcher.
    message('Confirmed '+(p.buying?'purchase':'sale')+' · '+mint+'.');
 
@@ -247,7 +251,7 @@ const broker=(()=>{
    const {q,usd,sol,roundQuantity}=await requestQuote;
    if(decision){
     check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
-    if(!buying&&protectEntry()){
+    if(!buying&&protectEntry(q,sol)){
      dispatched=null;
      failedQuote=quote?.id;
      return
@@ -259,11 +263,11 @@ const broker=(()=>{
    check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
    vboyWallet.trackOrder({...orderInfo,signature:response.signature},walletResult)
   }catch(e){
-   if(!vboyWallet.pending){dispatched=null;if(decision){failedQuote=quote?.id}}
+   if(!vboyWallet.pending){dispatched=null;if(decision){if(buying)updateCapture();failedQuote=quote?.id}}
    if(decision&&!vboyWallet.pending&&!quoteInterrupted(e)){pause();endRun()}
    message(e.message)
   }
   finally{busy=false;render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return dispatched?.buying===true||rawHeld>0n||chartFills.at(-1)?.buy===true},get busy(){return busy||!!vboyWallet.pending}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return dispatched?.buying},get busy(){return busy||!!vboyWallet.pending}}
 })();
