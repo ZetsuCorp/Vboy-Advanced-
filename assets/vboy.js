@@ -3,7 +3,7 @@
 const broker=(()=>{
  const {unlocked}=vboyWallet;
  const market=window.VHouseMarketData;
- let asset,round=null,checking=false;
+ let asset,purchase,sale,checking=false;
  let solEntry=false;
  const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
  function entered(){
@@ -25,7 +25,7 @@ const broker=(()=>{
  }
  function fromUSD(){solEntry=false;syncInputs()}
  function clearAllocation(){
-  round=null;lastGoalTrade=failedQuote=null;endRun();solEntry=false;$('solAmount').value=''
+  purchase=sale=previousGoal=undefined;lastGoalTrade=failedQuote=null;endRun();solEntry=false;$('solAmount').value=''
  }
  let run=null;
  function endRun(){run=null}
@@ -55,9 +55,19 @@ const broker=(()=>{
   active=recovering=false;paused=!!position;
  }
  let failedQuote=null;
- let lastGoalTrade=null;
- function runGoal(){
-  runWatcherGoal(!!round,round?.second,run,false,false,lastGoalTrade,dispatchGoal,round?.mark)
+ let lastGoalTrade=null,previousGoal;
+ function liveBalance(){
+  return unlocked()&&asset?vboyWallet.balances?.[mint]:undefined
+ }
+ function runGoal(balance){
+  const rawHeld=/[1-9]/.test(balance);
+  // One continuous Watcher signal is one action, including while the chart redraws.
+  let goal;
+  runWatcherGoal(rawHeld,purchase?.second,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
+   goal=buying;
+   if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
+  },purchase?.mark);
+  if(quote.id!==lastGoalTrade||goal!==undefined)previousGoal=goal
  }
  function controls(){
   const ok=unlocked()&&vboyWallet.balances;
@@ -67,9 +77,18 @@ const broker=(()=>{
   $('buy').disabled=!!blocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked;
   vboyWallet.controls(checking);
-  displayTurn();
-  if(!quote||failedQuote!==quote.id)runGoal();
-  put('stake',ok&&asset?vboyWallet.balances[mint]+' '+coin:'—');
+  const balance=liveBalance();
+  put('stake',balance===undefined?'—':balance+' '+coin);
+  if(balance!==undefined){
+   reflectBalance(balance);
+   displayTurn();
+   if(quote&&failedQuote!==quote.id)runGoal(balance)
+  }else{
+   const panel=$('activeTurn');
+   panel.dataset.side='';
+   panel.children[0].textContent='—';
+   panel.children[1].textContent=''
+  }
   $('reset').disabled=!!units;
   $('coin').disabled=!!units;
   $('solAmount').disabled=amountInput.disabled||!vboyWallet.rate;
@@ -100,7 +119,7 @@ const broker=(()=>{
  function startRun(){
   if(!asset||!unlocked()||!vboyWallet.balances||!canPlay())return false;
   if(!watching())return true;
-  if(!run){run={limit:roundLimit,mint,session:vboyWallet.session,turn:rows.length}}
+  if(!run){run={limit:roundLimit,mint,session:vboyWallet.session}}
   return run.session===vboyWallet.session&&run.mint===mint&&run.limit===roundLimit
  }
  // Automatic sales use the current round quantity.
@@ -131,28 +150,37 @@ const broker=(()=>{
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
   const held=raw(b[mint],mintDecimals);
   // Size a round from the wallet balance, never from estimated chart units.
-  const quantity=!allocation?held:b.accountRaw!==undefined
-   ?BigInt(b.accountRaw)-allocation.before
-   :held-raw(allocation.balance,mintDecimals);
+  if(allocation)check(uint(b.accountRaw),'Token account balance unavailable.');
+  const quantity=allocation?BigInt(b.accountRaw)-allocation.before:held;
   check(quantity>0n,'No tokens available to sell.');
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
- function recordSubmission(signal,response,reason,vote,direct){
-  const {buying,mark,time,lamports,sol,allocation}=signal;
-  const {signature,tokenDecimals}=response;
-  setMintDecimals(tokenDecimals);
-  markChartFill(buying,mark,time);
-  if(buying&&!direct){
-   const cost=Number(lamports)/1e9*sol;
-   confirmedBuy(reason,{signature,tradePrice:mark,cost,qty:cost/mark,fee:0})
-  }else if(!buying&&allocation&&units){
-   if(direct&&round===allocation)round=null;
-   confirmedSale(reason,vote,{signature,proceeds:units*mark,fee:0})
+ // Reports follow the wallet change. Order metadata never determines the mode.
+ function reflectBalance(balance){
+  if(!purchase)return;
+  if(/[1-9]/.test(balance)){
+   if(!purchase.recorded){
+    const {mark,time,lamports,sol,reason,signature}=purchase;
+    const cost=Number(lamports)/1e9*sol;
+    purchase.recorded=true;
+    purchase.second=Math.floor((quote?.time??time)/1000);
+    markChartFill(true,mark,time);
+    confirmedBuy(reason,{signature,tradePrice:mark,cost,qty:cost/mark,fee:0})
+   }
+  }else if(purchase.recorded&&sale){
+   const exit=sale;
+   purchase=sale=undefined;
+   if(units){
+    markChartFill(false,exit.mark,exit.time);
+    confirmedSale(exit.reason,exit.vote,{signature:exit.signature,proceeds:units*exit.mark,fee:0})
+   }
   }
-  message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.')
  }
  function dispatchGoal(buying,reason,vote){
-  if(!active||!watching()||!run||Math.max(rows.length,run.turn)>=run.limit)return;
+  if(!active||!watching()||!run||rows.length>=run.limit)return;
+  // The automatic seller can spend only this round's acquisition.
+  if(!buying&&!purchase)return;
+  if(lastGoalTrade===quote.id)return;
   lastGoalTrade=quote.id;
   buttonOrder(buying,{reason,vote})
  }
@@ -161,41 +189,23 @@ const broker=(()=>{
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  const signal={buying,allocation:round,session:vboyWallet.session,
+  const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
   try{
-   // Advance the Watcher on the decision, independently of wallet response time.
-   if(decision){
-    signal.second=Math.floor(signal.time/1000);
-    signal.balance=vboyWallet.balances[mint];
-    round=buying?signal:null
-    if(!buying)run.turn++
-   }
-   const request=sendOrder(buying,direct,signal);
-   // Only the game history needs chronological entries. Orders start above.
-   const display=response=>recordSubmission(signal,response,reason,vote,direct);
-   if(decision){
-    const update=Promise.all([run.history,request.catch(()=>null)]).then(([,response])=>{if(response)display(response)});
-    run.history=update.catch(e=>message(e.message)).then(render)
-   }
-   const response=await request;
-   if(direct)display(response);
-   else if(buying){
-    signal.account=response.tokenAccount;
-    signal.before=BigInt(response.beforeRaw)
-   }
-   vboyWallet.balance().then(render).catch(e=>{if(unlocked())message(e.message)})
+   const response=await sendOrder(buying,direct,signal);
+   setMintDecimals(response.tokenDecimals);
+   const {signature}=response;
+   if(buying&&!direct){
+    purchase={...signal,reason,signature,account:response.tokenAccount,before:BigInt(response.beforeRaw)}
+   }else if(!buying&&signal.allocation){
+    sale={reason,vote,signature,mark:signal.mark,time:signal.time}
+   }else markChartFill(buying,signal.mark,signal.time);
+   message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
+   await vboyWallet.balance()
   }catch(e){
-   if(decision){
-    if(buying&&round===signal)round=null;
-    if(!buying&&run)run.turn--;
-    if(!buying&&!round)round=signal.allocation;
-    if(buying)updateCapture();
-    failedQuote=quote?.id;
-    if(e.uncertain||(e.message!=='No tokens available to sell.'&&!quoteInterrupted(e))){pause();endRun()}
-   }
+   if(decision)failedQuote=quote?.id;
    message(e.message)
   }finally{render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return watching()&&run?!!round:undefined}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return /[1-9]/.test(liveBalance())}}
 })();
