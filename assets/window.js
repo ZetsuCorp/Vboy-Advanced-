@@ -609,86 +609,7 @@ function exportReport(csv){
 }
 $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
-// FORCAST uses the same first-red timestamps as GOAL.
-const forcastPanel=simulated?null:$('forcastVoter');
-let forcastTimer,forcastAt=null,forcastTriggered=false;
-function forcastEnabled(){
- return active&&watching()&&!units&&!chartFills.at(-1)?.buy
-}
-function clearForcast(){
- clearTimeout(forcastTimer);
- forcastAt=null;
- forcastTriggered=false;
- forcastPanel.classList.remove('lit');
- put('forcastAverage','—');put('forcastLeft','—');put('forcastSignal','')
-}
-function showForcast(){
- clearTimeout(forcastTimer);
- if(!forcastEnabled()||forcastAt===null)return clearForcast();
- const remaining=forcastAt-feedNow();
- const buy=remaining<=0;
- forcastPanel.classList.toggle('lit',buy);
- put('forcastSignal',buy?'BUY':'');
- put('forcastLeft',(Math.max(0,remaining)/1000).toFixed(3)+'s');
- if(!buy){
-  forcastTimer=setTimeout(showForcast,Math.min(50,Math.ceil(remaining)));
-  return
- }
- // Use the existing wallet button once per qualifying signal. Only a receipt changes the turn.
- if(forcastTriggered||broker.busy||$('buy').disabled)return;
- forcastTriggered=true;
- $('buy').click()
-}
-function updateForcast(count,bar){
- if(!forcastPanel)return;
- if(!forcastEnabled()||count.reds<3||bar.c>=bar.o||count.samples.length<3)return clearForcast();
- const [first,second,third]=count.samples.slice(-3);
- const average=((second.time-first.time)+(third.time-second.time))/2;
- forcastAt=third.time+average-1000;
- put('forcastAverage',(average/1000).toFixed(3)+'s');
- showForcast()
-}
-// Real Goal is display-only. Repeated swaps update the same one-second candle.
-let goalCounter=null;
-function showRedGap(samples){
- const output=$('goalTimeBetween');
- if(!output)return;
- const ms=samples.at(-1)?.gap;
- if(ms==null){output.textContent='--:--.---';return}
- const pad=n=>String(n).padStart(2,'0');
- output.textContent=pad(Math.floor(ms/60000))+':'+pad(Math.floor(ms/1000)%60)+'.'+String(ms%1000).padStart(3,'0')
-}
-function startGoalCount(){
- const last=chartBars().at(-1);
- const after=last?.t??Math.floor(feedNow()/1000)-1;
- goalCounter={after,second:after,reds:goalCounter?.reds??0,base:0,samples:goalCounter?.samples??[]};
- showRedGap(goalCounter.samples);
- put('goalCounts',goalCounter.reds+' red')
-}
-function countGoalCandle(bar,swapTime){
- const count=goalCounter;
- if(!active||!count||!bar||bar.t<=count.after||bar.t<count.second)return;
- if(bar.t!==count.second){
-  count.second=bar.t;
-  count.base=count.reds
- }
- if(bar.c>bar.o)count.base=0;
- count.reds=count.base+(bar.c<bar.o?1:0);
- put('goalCounts',count.reds+' red');
- // Timestamp the first red swap per candle. Retract it if the live candle changes color.
- const samples=count.samples;
- if(bar.t!==samples.at(-1)?.second&&samples.length>25)samples.shift();
- const last=samples.at(-1);
- if(bar.c<bar.o){
-  if(last?.second===bar.t)return;
-  samples.push({second:bar.t,time:swapTime,gap:last?swapTime-last.time:null})
- }else if(last?.second===bar.t)samples.pop();
- showRedGap(samples);
- updateForcast(count,bar)
-}
 function reset(){
- if(forcastPanel)clearForcast();
- if(!simulated){goalCounter=null;put('goalCounts','');showRedGap([])}
  chartFills.length=0;
  firstMovePrice=0;
  capturedWindow=null;
@@ -755,7 +676,6 @@ function accept(q){
  tape.push(q);prune(q.time);quote=q;
  const data=chartData();
  price=data.bars.at(-1).c;
- if(!simulated)countGoalCandle(data.bars.at(-1),q.time);
  moves.push(m);moves=moves.slice(-12);series.push(price);series=series.slice(-85);
  if(active&&position){updateCapture(data);onChartUpdate(data,m)}
 }
@@ -890,7 +810,6 @@ $('play').onclick=()=>{
  else if(canPlay()&&!over&&rows.length<roundLimit){
  if(!position){editRounds();if(!validRounds(roundInput.value))return;editAmount();if(parseAmount(amountInput.value)===null)return}
  if(!broker.startRun())return;
- if(!simulated)startGoalCount();
  wall=Date.now();gameId=quote?.id??0;active=true;paused=false;
  if(!position)startObservedRound();
  else{setBlock();observe('Resume','Fresh interval');note='Resumed · Watching for the next trade.';if(ready())watch()}
@@ -1133,7 +1052,7 @@ function graph(id,a,mini){
 }
 let firstMovePrice=0;
 function goalMove(){
- if(simulated)return units>0&&entry>0&&price>0?(price-entry)/entry*100:null;
+ if(simulated||units>0)return units>0&&entry>0&&price>0?(price-entry)/entry*100:null;
  if(!(price>0))return null;
  if(!firstMovePrice)firstMovePrice=price;
  const reference=chartFills.at(-1)?.price||entry||firstMovePrice;
@@ -1150,7 +1069,7 @@ function displayGoal(holding){
 }
 function displayTurn(){
  const holding=units>0||chartFills.at(-1)?.buy;
- if(simulated)displayGoal(holding);
+ displayGoal(holding);
  const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
  panel.dataset.side=side;
@@ -1158,7 +1077,6 @@ function displayTurn(){
  panel.children[1].textContent=side==='SELL'?'— Currently holding.':'— Waiting to purchase.'
 }
 function render(){
- if(forcastPanel&&forcastAt!==null&&!forcastEnabled())clearForcast();
  if(simulated||!broker.busy)displayTurn();
  amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;
@@ -1194,9 +1112,8 @@ function render(){
  put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
  let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
  $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());
- const playLabel=paused?'▶ Resume':'▶ Play';
- put('play',active||recovering?'Ⅱ Pause':playLabel+(!simulated&&watching()&&!chartFills.at(-1)?.buy?' · Auto BUY':''));
- put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · '+(simulated?'Fake SOL':'Wallet')+' · '+(!simulated&&watching()?'FORCAST auto BUY · manual SELL':broker.mode())+'.');
+ put('play',active||recovering?'Ⅱ Pause':paused?'▶ Resume':'▶ Play');
+ put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · '+(simulated?'Fake SOL':'Wallet')+' · '+broker.mode()+'.');
  $('moves').innerHTML=Array.from({length:12},(_,i)=>{let m=moves[i];return '<span class="tile '+(m?col(m):'')+'">'+(m?m>0?'↑':'↓':m===0?'–':'·')+'</span>'}).join('');
  const b=block||{up:0,down:0,flat:0,n:0,size:0};
  put('rolling',tail||quote?tape.length.toLocaleString():'—');

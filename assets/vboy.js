@@ -44,7 +44,7 @@ const broker=(()=>{
  function clearAllocation(){endRun();game=emptyGame();allocation=null;solEntry=false;$('solAmount').value=''}
  let run=null;
  function endRun(){run=null}
- function mode(){return watching()?'Live SOL · manual trades':'Manual'}
+ function mode(){return watching()?'Live SOL · GOAL auto BUY / SELL':'Manual'}
  function extendRun(){
   if(!run)return true;
   run.limit=roundLimit+20;
@@ -70,6 +70,27 @@ const broker=(()=>{
  }
  function pause(){
   active=recovering=false;paused=!!position;
+ }
+ let lastGoalTrade=null,buySecond=null;
+ function runGoal(){
+  const holding=rawHeld>0n;
+  let reason='';
+  if(holding){
+   const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
+   const red=bars.filter(b=>b.c<b.o).length;
+   const green=bars.filter(b=>b.c>b.o).length;
+   put('goalCounts',red+' red · '+green+' green');
+   const current=bars.at(-1),move=goalMove();
+   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
+   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
+   else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
+   put('goalSignal',reason?'SELL':'SELL MODE');
+   $('goalVoter').className=reason?'lit':''
+  }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
+  if(!reason||!active||!position||!run||!watching()||busy||pending||checking||
+     !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
+  lastGoalTrade=quote.id;
+  pressButton(!holding,reason)
  }
  function controls(){
   vboyWallet.controls(busy,checking);
@@ -97,6 +118,7 @@ const broker=(()=>{
 
   if(!busy&&!pending&&!checking){
    if(rawHeld===0n)displayTurn();
+   runGoal()
   }
  }
  function init(){
@@ -253,6 +275,7 @@ const broker=(()=>{
     stake*=fraction;paid*=fraction;units=Number(sold)/10**decimals;
    }
   }
+  buySecond=p.buying?Math.floor(fillTime/1000):null;
   rawHeld=p.buying?count:0n;decimals=p.decimals;
   if(p.buying)allocation=BigInt(p.inputLamports);
   allocation+=(p.buying?-changeLamports:changeLamports)-feeLamports;
@@ -270,15 +293,29 @@ const broker=(()=>{
   message('Confirmed '+(p.buying?'purchase':'sale')+' · '+coin+'.');
 
  }
+ // A click dispatches synchronously. Never carry a signal into a later user click.
+ let signal=null;
+ function pressButton(buying,reason,vote){
+  const button=$(buying?'buy':'sell');
+  if(button.disabled||signal||!active||!watching()||!run)return;
+  signal={buying,reason,vote};
+  try{button.click()}finally{signal=null}
+ }
  async function buttonOrder(buying){
   if($(buying?'buy':'sell').disabled||busy||pending||checking||!asset||!unlocked()||!vboyWallet.balances)return;
-  const direct=true,reason='Manual',vote=null;
+  const decision=signal;
+  if(decision&&(decision.buying!==buying||!active||!watching()||!run))return;
+  const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   busy=true;message('');render();
   try{
    let response,orderInfo;
    const {q,usd,sol,roundQuantity}=await quoteOrder(buying);
+   if(decision){
+    check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
+    check(ready(),'Chart unavailable.');
+   }
    check(unlocked()&&Date.now()<q.expiresAt,'Quote or PIN expired. Request a new quote.');
    orderInfo={buying,reason,vote,sol,direct,roundQuantity,inputLamports:q.inputLamports,saleQuantity:buying?0n:BigInt(q.inputTokenRaw),decimals:q.tokenDecimals,rent:buying?Number(q.accountRentLamports)/1e9*sol:0};
    response=await (buying?vboyWallet.buy:vboyWallet.sell)({action:buying?'buy-token':'sell-token',quote:{...q,usd}});
@@ -287,6 +324,7 @@ const broker=(()=>{
    if(!unlocked())return;
    await reconcile()
   }catch(e){
+   if(decision&&!pending&&!quoteInterrupted(e)){pause();endRun()}
    message(e.message)
   }
   finally{busy=false;render()}
