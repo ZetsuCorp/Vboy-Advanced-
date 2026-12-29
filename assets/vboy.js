@@ -57,7 +57,7 @@ const broker=(()=>{
  let failedQuote=null;
  let lastGoalTrade=null;
  function runGoal(){
-  runWatcherGoal(!!round,round?.second,run,lastGoalTrade,dispatchGoal)
+  runWatcherGoal(!!round,round?.second,run,false,false,lastGoalTrade,dispatchGoal,round?.mark)
  }
  function controls(){
   const ok=unlocked()&&vboyWallet.balances;
@@ -100,7 +100,7 @@ const broker=(()=>{
  function startRun(){
   if(!asset||!unlocked()||!vboyWallet.balances||!canPlay())return false;
   if(!watching())return true;
-  if(!run){run={limit:roundLimit,mint,session:vboyWallet.session}}
+  if(!run){run={limit:roundLimit,mint,session:vboyWallet.session,turn:rows.length}}
   return run.session===vboyWallet.session&&run.mint===mint&&run.limit===roundLimit
  }
  // Automatic sales use the current round quantity.
@@ -131,7 +131,9 @@ const broker=(()=>{
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
   const held=raw(b[mint],mintDecimals);
   // Size a round from the wallet balance, never from estimated chart units.
-  const quantity=allocation?BigInt(b.accountRaw)-allocation.before:held;
+  const quantity=!allocation?held:b.accountRaw!==undefined
+   ?BigInt(b.accountRaw)-allocation.before
+   :held-raw(allocation.balance,mintDecimals);
   check(quantity>0n,'No tokens available to sell.');
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
@@ -142,20 +144,16 @@ const broker=(()=>{
   markChartFill(buying,mark,time);
   if(buying&&!direct){
    const cost=Number(lamports)/1e9*sol;
-   round={second:Math.floor(time/1000),account:response.tokenAccount,before:BigInt(response.beforeRaw)};
    confirmedBuy(reason,{signature,tradePrice:mark,cost,qty:cost/mark,fee:0})
-  }else if(!buying&&allocation&&allocation===round){
-   round=null;
-   if(run)delete run.signal;
+  }else if(!buying&&allocation&&units){
+   if(direct&&round===allocation)round=null;
    confirmedSale(reason,vote,{signature,proceeds:units*mark,fee:0})
   }
   message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.')
  }
  function dispatchGoal(buying,reason,vote){
-  if(!active||!watching()||!run||rows.length>=run.limit)return;
-  // Each Watcher turn emits its signal once, even across repeated chart renders.
-  if(run.signal===buying)return;
-  run.signal=buying;
+  if(!active||!watching()||!run||Math.max(rows.length,run.turn)>=run.limit)return;
+  lastGoalTrade=quote.id;
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
@@ -163,16 +161,35 @@ const broker=(()=>{
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  const signal={buying,allocation:round,session:vboyWallet.session,quoteId:quote?.id,
+  const signal={buying,allocation:round,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
   try{
-   const response=await sendOrder(buying,direct,signal);
-   if(decision)lastGoalTrade=signal.quoteId;
-   recordSubmission(signal,response,reason,vote,direct);
+   // Advance the Watcher on the decision, independently of wallet response time.
+   if(decision){
+    signal.second=Math.floor(signal.time/1000);
+    signal.balance=vboyWallet.balances[mint];
+    round=buying?signal:null
+    if(!buying)run.turn++
+   }
+   const request=sendOrder(buying,direct,signal);
+   // Only the game history needs chronological entries. Orders start above.
+   const display=response=>recordSubmission(signal,response,reason,vote,direct);
+   if(decision){
+    const update=Promise.all([run.history,request.catch(()=>null)]).then(([,response])=>{if(response)display(response)});
+    run.history=update.catch(e=>message(e.message)).then(render)
+   }
+   const response=await request;
+   if(direct)display(response);
+   else if(buying){
+    signal.account=response.tokenAccount;
+    signal.before=BigInt(response.beforeRaw)
+   }
    vboyWallet.balance().then(render).catch(e=>{if(unlocked())message(e.message)})
   }catch(e){
    if(decision){
-    if(run)delete run.signal;
+    if(buying&&round===signal)round=null;
+    if(!buying&&run)run.turn--;
+    if(!buying&&!round)round=signal.allocation;
     if(buying)updateCapture();
     failedQuote=quote?.id;
     if(e.uncertain||(e.message!=='No tokens available to sell.'&&!quoteInterrupted(e))){pause();endRun()}
@@ -180,5 +197,5 @@ const broker=(()=>{
    message(e.message)
   }finally{render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return watching()&&run?!!round:undefined}}
 })();
