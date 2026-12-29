@@ -90,10 +90,12 @@ const broker=(()=>{
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
    else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
+   else if(capturedWindow&&price>=capturedWindow.high)reason='Window · HIGH';
    if(!meetsEntry()||belowEntryQuote===quote?.id)reason='';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
+  else if(capturedWindow&&price>0&&price<=capturedWindow.low&&!chartFills.at(-1)?.buy)reason='Window · LOW';
   if(!reason||!active||!position||!run||!watching()||busy||pending||checking||
      !quote||(!holding&&lastGoalTrade===quote.id)||rows.length>=run.limit)return;
   lastGoalTrade=quote.id;
