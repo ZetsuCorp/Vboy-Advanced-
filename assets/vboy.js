@@ -71,7 +71,13 @@ const broker=(()=>{
  function pause(){
   active=recovering=false;paused=!!position;
  }
- let lastGoalTrade=null,buySecond=null;
+ let lastGoalTrade=null,buySecond=null,belowEntryQuote=null;
+ function meetsEntry(q,sol){
+  if(!(entry>0&&price>=entry))return false;
+  if(!q)return true;
+  const qty=Number(q.inputTokenRaw)/10**q.tokenDecimals;
+  return qty>0&&(Number(q.minSolLamports)/1e9*sol)/qty>=entry
+ }
  function runGoal(){
   const holding=rawHeld>0n;
   let reason='';
@@ -84,6 +90,7 @@ const broker=(()=>{
    if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
    else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
+   if(!meetsEntry()||belowEntryQuote===quote?.id)reason='';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''
   }else if($('goalSignal').textContent==='BUY')reason='Goal · red majority';
@@ -311,7 +318,12 @@ const broker=(()=>{
   busy=true;message('');render();
   try{
    let response,orderInfo;
+   const requestedQuote=quote?.id;
    const {q,usd,sol,roundQuantity}=await quoteOrder(buying);
+   if(decision&&!buying&&!meetsEntry(q,sol)){
+    belowEntryQuote=requestedQuote;
+    return
+   }
    if(decision){
     check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
     check(ready(),'Chart unavailable.');
