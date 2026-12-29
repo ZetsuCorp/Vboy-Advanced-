@@ -70,6 +70,29 @@ const vboyWallet=(()=>{
   return BigInt(a+b.padEnd(d,'0').slice(0,d))
  }
 
+ async function submit(body,order,onFill,onFailure){
+  if(pending)return false;
+  const response=await call(order.buying?wallet:'vboy-advanced-sale',body);
+  check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
+  const rent=order.buying?Number(response.accountRentLamports)/1e9*order.sol:0;
+  trackOrder({...order,decimals:response.tokenDecimals,rent,signature:response.signature},(p,result)=>{
+   if(result.failed){message('Transaction failed.');onFailure();return}
+   const {qty,flow,fee,count,fillTime,feeLamports,changeLamports}=result;
+   const cost=-flow-fee-p.rent;
+   const tradePrice=(p.buying?(cost>0?cost:-flow):flow)/qty;
+   const fill={qty,fee,cost:-flow,proceeds:Math.abs(flow),signature:p.signature,tradePrice};
+   let lamports=changeLamports+feeLamports;
+   if(!p.buying&&p.roundQuantity){
+    const paidFee=feeLamports*p.roundQuantity/count;
+    lamports=changeLamports*p.roundQuantity/count-paidFee;
+    fill.fee=Number(paidFee)/1e9*p.sol;
+    fill.proceeds=Number(lamports)/1e9*p.sol
+   }
+   onFill({buying:p.buying,direct:p.direct,reason:p.reason,vote:p.vote,decimals:p.decimals,
+    roundQuantity:p.roundQuantity,count,fillTime,lamports,fill})
+  });
+  return true
+ }
  function trackOrder(order,done){
   check(!pending,'Order already pending.');
   pending={order,done,mint:asset,delay:0};
@@ -128,12 +151,14 @@ const vboyWallet=(()=>{
   }catch(e){if(current===version)message(e.message)}
  }
  async function reload(){
+  if(pending&&rate){pollReceipt();return}
   const current=version;
   await balance();
   const value=await window.VHouseMarketData.solPrice();
   check(current===version&&unlocked(),'Wallet locked.');
   check(Number.isFinite(value)&&value>0,'SOL price unavailable.');
-  rate=value;displayBalance()
+  rate=value;displayBalance();
+  if(pending)pollReceipt()
  }
  async function history(){
   const current=version;
@@ -186,9 +211,10 @@ const vboyWallet=(()=>{
   controls(busy,checking){
    $('lock').disabled=busy;
    $('refresh').disabled=busy||checking;
+   if(pending){
+    for(const id of ['buy','sell','play'])document.getElementById(id).disabled=true
+   }
   },
-  buy:body=>call(wallet,body),
-  sell:body=>call('vboy-advanced-sale',body),
-  trackOrder,pollReceipt,get pending(){return !!pending}
+  submit
  }
 })();
