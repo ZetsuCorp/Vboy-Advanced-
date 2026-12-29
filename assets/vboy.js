@@ -71,7 +71,7 @@ const broker=(()=>{
  let failedQuote=null,submitted=null;
  let lastGoalTrade=null,buySecond=null;
  function runGoal(){
-  runWatcherGoal(rawHeld,buySecond,run,busy,checking,lastGoalTrade,pressButton,submitted)
+  runWatcherGoal(rawHeld,buySecond,run,busy,checking,lastGoalTrade,dispatchGoal,submitted)
  }
  function controls(){
   const ok=unlocked()&&vboyWallet.balances;
@@ -79,7 +79,7 @@ const broker=(()=>{
   if(blocked)$('play').disabled=true;
   const size=entered();
   $('buy').disabled=!!blocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
-  $('sell').disabled=!!blocked||!/[1-9]/.test(vboyWallet.balances[mint]);
+  $('sell').disabled=!!blocked||(!submitted?.buying&&!/[1-9]/.test(vboyWallet.balances[mint]));
   vboyWallet.controls(busy,checking);
   displayTurn();
   if(!quote||failedQuote!==quote.id)runGoal();
@@ -126,22 +126,22 @@ const broker=(()=>{
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- async function sendOrder(buying,direct,reason,vote){
+ async function sendOrder(buying,direct,reason,vote,command){
   const lamports=buying?entered():0n;
-  const b=buying||!direct?vboyWallet.balances:await vboyWallet.balance(),sol=vboyWallet.rate;
+  const b=buying||!direct||submitted?vboyWallet.balances:await vboyWallet.balance(),sol=vboyWallet.rate;
   check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  if(!buying&&mintDecimals===null){
+  if(!buying&&!submitted&&mintDecimals===null){
    const data=await request('tokens/'+mint);
    const tokenInfo=data.data?.attributes;
    check(tokenInfo?.address===mint,'Token mint mismatch.');
    setMintDecimals(tokenInfo.decimals)
   }
-  check(buying||mintDecimals!==null,'Token decimals unavailable. Reload the token.');
-  const held=buying?0n:raw(b[mint],mintDecimals);
-  const quantity=buying?0n:(rawHeld||held);
+  check(buying||submitted||mintDecimals!==null,'Token decimals unavailable. Reload the token.');
+  const held=buying||submitted?0n:raw(b[mint],mintDecimals);
+  const quantity=buying||submitted?0n:(rawHeld||held);
   check(quantity<=held,'Insufficient token balance.');
   const roundQuantity=buying?0n:(quantity<rawHeld?quantity:rawHeld);
-  check(buying?lamports>0n:quantity>0n,'Insufficient SOL or token balance.');
+  check(buying?lamports>0n:submitted||quantity>0n,'Insufficient SOL or token balance.');
 
   if(!direct){
    check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
@@ -151,14 +151,16 @@ const broker=(()=>{
   const body=buying?{...params,action:'buy-token',lamports:String(lamports)}:
    {...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals};
   return vboyWallet.submit(body,{buying,reason,vote,sol,direct,roundQuantity,saleQuantity:quantity},
-   reportFill,()=>{submitted=null;if(buying)updateCapture();failedQuote=quote?.id;render()})
+   event=>{if(submitted===command)submitted=null;reportFill(event)},()=>{
+    if(submitted===command){submitted=null;if(buying)updateCapture();failedQuote=quote?.id}
+    render()
+   })
  }
  function reportFill({buying,direct,reason,vote,decimals,roundQuantity,count,fillTime,lamports,fill}){
-  submitted=null;
   try{
    setMintDecimals(decimals);
    markChartFill(buying,fill.tradePrice,fillTime);
-   if(direct&&(buying||!roundQuantity)){
+   if((direct&&buying)||(!buying&&!roundQuantity)){
     message('Confirmed '+(buying?'purchase':'sale')+' · '+mint+'.');
     return
    }
@@ -180,18 +182,12 @@ const broker=(()=>{
   }catch(e){pause();endRun();message(e.message)}
   finally{render()}
  }
- // A click dispatches synchronously. Never carry a signal into a later user click.
- let signal=null;
- function pressButton(buying,reason,vote){
-  const button=$(buying?'buy':'sell');
-  if(button.disabled||signal||!active||!watching()||!run)return;
-  signal={buying,reason,vote};
-  try{button.click()}finally{signal=null}
+ function dispatchGoal(buying,reason,vote){
+  if(!active||!watching()||!run||rows.length+vboyWallet.openSales>=run.limit)return;
+  buttonOrder(buying,{reason,vote})
  }
- async function buttonOrder(buying){
-  if($(buying?'buy':'sell').disabled||busy||checking||!asset||!unlocked()||!vboyWallet.balances)return;
-  const decision=signal;
-  if(decision&&(decision.buying!==buying||!active||!watching()||!run))return;
+ async function buttonOrder(buying,decision=null){
+  if(busy||checking||!asset||!unlocked()||!vboyWallet.balances)return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
@@ -199,12 +195,13 @@ const broker=(()=>{
   message('');
   try{
    const signalId=quote?.id;
-   const request=sendOrder(buying,direct,reason,vote);
+   const command={buying,second:Math.floor((quote?.time??Date.now())/1000),price};
+   const request=sendOrder(buying,direct,reason,vote,command);
    controls();
    if(await request){
     if(decision)lastGoalTrade=signalId;
-    submitted={buying,second:Math.floor((quote?.time??Date.now())/1000),price}
-   }
+    submitted=command
+   }else if(decision)failedQuote=signalId
   }catch(e){
    if(decision){
     if(buying)updateCapture();

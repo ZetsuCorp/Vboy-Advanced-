@@ -62,8 +62,10 @@ const vboyWallet=(()=>{
   displayBalance();
   return balances
  }
- // One signed order at a time. Poll only its receipt, never resubmit it.
- let pending=null;
+ // Track each signature independently. Publish fills in trade order.
+ const orders=new Map();
+ function latestOrder(){return Array.from(orders.values()).at(-1)}
+ function resumeOrders(){for(const task of orders.values())if(!task.result)pollReceipt(task)}
  function raw(value,d){
   const [a,b='']=String(value).split('.');
   check(/^\d+$/.test(a)&&(!b||/^\d+$/.test(b))&&!/[1-9]/.test(b.slice(d)),'Invalid token amount.');
@@ -71,11 +73,31 @@ const vboyWallet=(()=>{
  }
 
  async function submit(body,order,onFill,onFailure){
-  if(pending)return false;
+  const prior=latestOrder(),previous=prior?.order;
+  if(previous?.buying===order.buying)return false;
+  if(previous){
+   const current=await balance();
+   if(prior.result?.failed)return false;
+   const held=raw(current[asset],previous.decimals);
+   body.availableSOL=String(raw(current.SOL,9));
+   if(order.buying){
+    if(held>previous.remaining)return false
+   }else{
+    // Exclude the balance held before this purchase.
+    const acquired=prior.result?.count??(held-raw(previous.before,previous.decimals));
+    if(acquired<=0n||acquired>held)return false;
+    order.saleQuantity=acquired;
+    order.roundQuantity=previous.direct?0n:acquired;
+    body.inputTokenRaw=String(acquired);
+    body.decimals=previous.decimals
+   }
+  }
+  const snapshot=balances[asset];
   const response=await call(order.buying?wallet:'vboy-advanced-sale',body);
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
   const rent=order.buying?Number(response.accountRentLamports)/1e9*order.sol:0;
-  trackOrder({...order,decimals:response.tokenDecimals,rent,signature:response.signature},(p,result)=>{
+  const remaining=order.buying?0n:raw(snapshot,response.tokenDecimals)-order.saleQuantity;
+  trackOrder({...order,before:snapshot,remaining,decimals:response.tokenDecimals,rent,signature:response.signature},(p,result)=>{
    if(result.failed){message('Transaction failed.');onFailure();return}
    const {qty,flow,fee,count,fillTime,feeLamports,changeLamports}=result;
    const cost=-flow-fee-p.rent;
@@ -94,13 +116,13 @@ const vboyWallet=(()=>{
   return true
  }
  function trackOrder(order,done){
-  check(!pending,'Order already pending.');
-  pending={order,done,mint:asset,delay:0};
-  pollReceipt()
+  if(orders.has(order.signature))return;
+  const task={order,done,mint:asset,delay:0};
+  orders.set(order.signature,task);
+  pollReceipt(task)
  }
- async function pollReceipt(){
-  const task=pending;
-  if(!task||task.reading||!unlocked())return;
+ async function pollReceipt(task){
+  if(task.result||task.reading||!unlocked())return;
   clearTimeout(task.timer);
   task.reading=true;
   const p=task.order;
@@ -122,8 +144,7 @@ const vboyWallet=(()=>{
     check(p.buying||count===p.saleQuantity,'Sale receipt mismatch.');
     const changeLamports=raw(String(d.solChange).replace(/^[-+]/,''),9);
     const fillTime=item.blockTime?item.blockTime*1000:Date.now();
-    balances={SOL:d.postSOL,[asset]:d.postToken};
-    displayBalance();
+    task.balance={SOL:d.postSOL,[asset]:d.postToken};
     result={qty,flow,fee,feeLamports,count,changeLamports,fillTime}
    }
   }catch(e){
@@ -131,16 +152,21 @@ const vboyWallet=(()=>{
   }finally{
    task.reading=false
   }
-  if(task!==pending)return;
+  if(orders.get(p.signature)!==task)return;
   if(!result){
    if(unlocked()){
     task.delay=waiting?400:Math.min(4000,Math.max(500,task.delay*2));
-    task.timer=setTimeout(pollReceipt,task.delay)
+    task.timer=setTimeout(()=>pollReceipt(task),task.delay)
    }
    return
   }
-  pending=null;
-  task.done(p,result)
+  task.result=result;
+  for(const [signature,next] of orders){
+   if(!next.result)break;
+   orders.delete(signature);
+   if(next.balance&&!orders.size){balances=next.balance;displayBalance()}
+   next.done(next.order,next.result)
+  }
  }
  async function refresh(){
   const current=version;
@@ -151,14 +177,14 @@ const vboyWallet=(()=>{
   }catch(e){if(current===version)message(e.message)}
  }
  async function reload(){
-  if(pending&&rate){pollReceipt();return}
+  if(orders.size&&rate){resumeOrders();return}
   const current=version;
   await balance();
   const value=await window.VHouseMarketData.solPrice();
   check(current===version&&unlocked(),'Wallet locked.');
   check(Number.isFinite(value)&&value>0,'SOL price unavailable.');
   rate=value;displayBalance();
-  if(pending)pollReceipt()
+  if(orders.size)resumeOrders()
  }
  async function history(){
   const current=version;
@@ -211,10 +237,8 @@ const vboyWallet=(()=>{
   controls(busy,checking){
    $('lock').disabled=busy;
    $('refresh').disabled=busy||checking;
-   if(pending){
-    for(const id of ['buy','sell','play'])document.getElementById(id).disabled=true
-   }
   },
-  submit
+  submit,
+  get openSales(){return Array.from(orders.values()).filter(t=>!t.order.buying&&t.order.roundQuantity>0n).length},
  }
 })();
