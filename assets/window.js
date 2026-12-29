@@ -609,36 +609,36 @@ function exportReport(csv){
 }
 $('report').onclick=()=>exportReport(false);
 $('csv').onclick=()=>exportReport(true);
-// DIRECTION measures arrival gaps because block timestamps can share a second.
-const directionPanel=simulated?null:$('directionVoter');
-let directionLast=null,directionCount=0,directionAverage=0,directionTimer;
-function directionEnabled(){
+// FORCAST uses the same first-red timestamps as GOAL.
+const forcastPanel=simulated?null:$('forcastVoter');
+let forcastTimer,forcastAt=null;
+function forcastEnabled(){
  return active&&watching()&&!units&&!chartFills.at(-1)?.buy
 }
-function clearDirection(){
- clearTimeout(directionTimer);
- directionLast=null;directionCount=directionAverage=0;
- directionPanel.classList.remove('lit');
- put('directionAverage','—');put('directionLeft','—');put('directionSignal','')
+function clearForcast(){
+ clearTimeout(forcastTimer);
+ forcastAt=null;
+ forcastPanel.classList.remove('lit');
+ put('forcastAverage','—');put('forcastLeft','—');put('forcastSignal','')
 }
-function showDirection(){
- clearTimeout(directionTimer);
- if(!directionEnabled())return clearDirection();
- const remaining=directionAverage-1000-(performance.now()-directionLast);
+function showForcast(){
+ clearTimeout(forcastTimer);
+ if(!forcastEnabled()||forcastAt===null)return clearForcast();
+ const remaining=forcastAt-feedNow();
  const buy=remaining<=0;
- directionPanel.classList.toggle('lit',buy);
- put('directionSignal',buy?'BUY':'');
- put('directionLeft',(Math.max(0,Math.ceil(remaining))/1000).toFixed(3)+'s');
- if(!buy)directionTimer=setTimeout(showDirection,Math.min(50,Math.ceil(remaining)))
+ forcastPanel.classList.toggle('lit',buy);
+ put('forcastSignal',buy?'BUY':'');
+ put('forcastLeft',(Math.max(0,remaining)/1000).toFixed(3)+'s');
+ if(!buy)forcastTimer=setTimeout(showForcast,Math.min(50,Math.ceil(remaining)))
 }
-function directionTrade(){
- if(!directionEnabled())return clearDirection();
- const now=performance.now(),last=directionLast;
- directionLast=now;
- if(last===null)return;
- directionAverage+=(now-last-directionAverage)/++directionCount;
- put('directionAverage',(directionAverage/1000).toFixed(3)+'s');
- showDirection()
+function updateForcast(count,bar){
+ if(!forcastPanel)return;
+ if(!forcastEnabled()||count.reds<3||bar.c>=bar.o||count.samples.length<3)return clearForcast();
+ const [first,second,third]=count.samples.slice(-3);
+ const average=((second.time-first.time)+(third.time-second.time))/2;
+ forcastAt=third.time+average-1000;
+ put('forcastAverage',(average/1000).toFixed(3)+'s');
+ showForcast()
 }
 // Real Goal is display-only. Repeated swaps update the same one-second candle.
 let goalCounter=null;
@@ -675,11 +675,11 @@ function countGoalCandle(bar,swapTime){
   if(last?.second===bar.t)return;
   samples.push({second:bar.t,time:swapTime,gap:last?swapTime-last.time:null})
  }else if(last?.second===bar.t)samples.pop();
- else return;
- showRedGap(samples)
+ showRedGap(samples);
+ updateForcast(count,bar)
 }
 function reset(){
- if(directionPanel)clearDirection();
+ if(forcastPanel)clearForcast();
  if(!simulated){goalCounter=null;put('goalCounts','');showRedGap([])}
  chartFills.length=0;
  firstMovePrice=0;
@@ -743,7 +743,6 @@ function quoteInterrupted(error){
  return active
 }
 function accept(q){
- if(directionPanel)directionTrade();
  const m=Math.sign(q.p-quote.p);
  tape.push(q);prune(q.time);quote=q;
  const data=chartData();
@@ -1151,7 +1150,7 @@ function displayTurn(){
  panel.children[1].textContent=side==='SELL'?'— Currently holding.':'— Waiting to purchase.'
 }
 function render(){
- if(directionPanel&&directionLast!==null&&!directionEnabled())clearDirection();
+ if(forcastPanel&&forcastAt!==null&&!forcastEnabled())clearForcast();
  if(simulated||!broker.busy)displayTurn();
  amountInput.disabled=!!(active||position||over||rows.length);
  roundInput.disabled=amountInput.disabled;
