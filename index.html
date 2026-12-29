@@ -67,7 +67,7 @@
 <input id="coin" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste token mint address">
 <button id="load" type="submit">Load</button><small id="inputError" role="alert" class="r"></small>
 <div style="flex-basis:100%;display:flex;align-items:center;flex-wrap:wrap;gap:8px">
-<img id="logo" hidden width="28" height="28" referrerpolicy="no-referrer" alt=""><span id="selection"></span><small id="poolInfo"></small></div>
+<img id="logo" hidden width="28" height="28" referrerpolicy="no-referrer" alt=""><span id="selection"></span></div>
 </form>
 <div class="stats">
 <div class="card"><div class="cap">Trade value</div><div class="big" id="balance">$10.0000</div><label class="amountRow" for="startingAmount">USD<input id="startingAmount" type="number" aria-label="Starting amount in USD" inputmode="decimal" autocomplete="off" required min="0.0001" step="0.0001" value="10"></label><label class="amountRow" for="solAmount">SOL<input id="solAmount" placeholder="—" type="number" aria-label="SOL to trade" min="0.000000001" step="0.000000001" inputmode="decimal" autocomplete="off"></label><small class="r" role="alert" id="amountError"></small></div>
@@ -84,7 +84,7 @@
 <div><span>Velocity</span></div>
 </div>
 <section class="grid"><div class="card">
-<div class="row"><div><div class="cap" id="market">Solana</div><div id="price" class="big">—</div></div><div style="text-align:right"><div class="cap">Last move</div><div class="big" id="change">—</div></div></div>
+<div class="row"><div><div class="cap" id="market">Solana</div><div id="price" class="big">—</div><small id="poolInfo"></small></div><div style="text-align:right"><div class="cap">Last move</div><div class="big" id="change">—</div></div></div>
 <small id="stamp">Waiting for a timestamped trade</small>
 <div class="chartStage"><canvas id="chart" aria-label="One-second candles and volume, capture high and low, confirmed buys and sales. Detroit time."></canvas><canvas id="chartFX" aria-hidden="true"></canvas></div>
 <div class="row"><small><span style="color:#23c77b">▮</span><span style="color:#ff6040">▮</span> 1s &nbsp; <span class="y">┄ Entry</span> &nbsp; <span class="v">▰ Window</span> &nbsp; <span class="g">▲ Buy</span> &nbsp; <span class="r">▼ Sell</span></small><small id="target">—</small></div>
