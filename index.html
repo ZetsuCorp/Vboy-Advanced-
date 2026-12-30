@@ -54,6 +54,11 @@
 .voteStrip .negative{background:#352039;border-color:#78465e}
 .voteStrip .negative b{color:#ff8297}
 @media(max-width:620px){.voteStrip{gap:2px;padding:4px}.voteStrip span{font-size:clamp(6px,1.55vw,9px);letter-spacing:0}.voteStrip small{font-size:clamp(7px,1.9vw,10px)}.voteStrip>div{padding:7px 0}}
+#slots{grid-template-columns:repeat(10,minmax(0,1fr))}
+#slots .tile{height:auto;min-height:44px;padding:5px 1px;overflow-wrap:anywhere}
+#slots small{font-size:11px;color:inherit}
+@media(max-width:850px){#slots{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:435px){#slots{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>ZETSU R&amp;D &nbsp; / &nbsp; THE WINDOW GAME &nbsp; · &nbsp; <a id="practice" target="_blank" rel="noopener" href="window-game/">Round simulator ↗</a></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
@@ -74,7 +79,7 @@
 </form>
 <div class="stats">
 <div class="card"><div class="cap">Trade value</div><div class="big" id="balance">$10.0000</div><label class="amountRow" for="startingAmount">USD<input id="startingAmount" type="number" aria-label="Starting amount in USD" inputmode="decimal" autocomplete="off" required min="0.0001" step="0.0001" value="10"></label><label class="amountRow" for="solAmount">SOL<input id="solAmount" placeholder="—" type="number" aria-label="SOL to trade" min="0.000000001" step="0.000000001" inputmode="decimal" autocomplete="off"></label><small class="r" role="alert" id="amountError"></small></div>
-<div class="card"><div class="cap">Earnings</div><div class="big y" id="earned">$0.0000</div><small>Goal +$0.10</small><br><small id="goalDelta"></small></div>
+<div class="card"><div class="cap">Gross earnings</div><div class="big y" id="earned">$0.0000</div><small>Goal +$0.10</small><br><small id="goalDelta"></small></div>
 <div class="card"><div class="cap">Rounds</div><div class="big" id="rounds">0 / 20</div><div class="amountRow"><label for="roundLimit">Total</label><input id="roundLimit" aria-label="Total game rounds" required type="number" inputmode="numeric" autocomplete="off" min="1" step="1" value="20"><button type="button" id="extend" aria-label="Add 20 rounds">+20</button></div><small id="roundError" role="alert" class="r"></small><small id="wins">0 profitable</small></div>
 <div class="card"><div class="cap">Time in play</div><div class="big" id="total">00:00</div><small id="timeGoal">100-minute goal</small></div>
 </div>
@@ -113,14 +118,14 @@
 <div class="pair"><button id="play" disabled>▶ Play</button><button id="reset">Reset</button></div>
 <p><small id="mode">Waiting for live data.</small></p>
 </div></section>
-<div class="card"><div class="row"><b>THE WINDOW</b><small id="complete"></small></div><div id="slots"></div>
+<div class="card"><div class="row"><b>THE WINDOW</b><small id="complete"></small></div><div id="slots"></div><small>Fees per round · BUY + SELL</small>
 <div class="row"><small><span class="g">● Profitable</span> &nbsp; <span class="r">● Loss</span></small><small id="fast"></small></div>
 <div class="track"><div id="earnbar"></div></div><div id="note" role="status">Connecting to the exchange. No positions open.</div></div>
-<div class="card sp"><div class="row"><b>Game history</b><small id="fees"></small></div>
+<div class="card sp"><div class="row"><b>Game history</b><small id="fees"></small><button type="button" id="retryFees" hidden>Retry missing fees</button></div>
 <small id="closedStats" style="display:block;margin:10px 0"></small>
-<div class="pair"><button type="button" disabled id="report">View / print report</button><button type="button" disabled id="csv">Export CSV</button></div><div class="scroll"><table><thead><tr><th>Round</th><th>Opening</th><th>Finish</th><th>Switches</th><th>Time</th><th>Net</th></tr></thead><tbody id="hist"></tbody></table></div></div>
+<div class="pair"><button type="button" disabled id="report">View / print report</button><button type="button" disabled id="csv">Export CSV</button></div><div class="scroll"><table><thead><tr><th>Round</th><th>Opening</th><th>Finish</th><th>Switches</th><th>Time</th><th>Gross</th><th>Fees</th><th>Est. net</th></tr></thead><tbody id="hist"></tbody></table></div></div>
 <details><summary>Watcher settings</summary><div class="fields">
-<label>Estimates exclude network fees<input type="number" min="0" max="1" step=".01" hidden id="fee" value="0"></label></div>
+<label>Round fees include Solana and PumpSwap charges at the order’s SOL/USD rate. Gross figures use signal prices.<input type="number" min="0" max="1" step=".01" hidden id="fee" value="0"></label></div>
 <small>CAPTURE tracks the high and low of the latest 25 trades. The window locks on a submitted BUY and moves again after the position closes. Goal buys on red when at least three of the latest five candles are red. After BUY, only new candles in the latest five count. Goal sells on green with four green candles, on red with four red candles, or when LAST MOVE exceeds +1.50% from the BUY price. Flat candles count as neither color. During an active Watcher run, VBoy signs and sends the order. Set the starting allocation in USD or SOL. Each automatic BUY uses the entered amount. Automatic SELL uses the tokens bought in that round. Fees and rent can increase the debit above the starting amount. Round results use signal prices at submission. Check wallet history for actual transactions. Refreshing clears the local position and leaves your tokens in the wallet.</small></details>
 <details><summary>Price feed</summary><small>Solana · <span id="pairName"></span> · <a id="tradesLink" target="_blank" rel="noopener">GeckoTerminal pool</a>. The Window uses individual swaps from the first matching ranked pool, using the latest available batch. Provider data may be delayed. The rolling count includes unique received swaps. Missing batches are flagged and late records update the count without replaying trades. The price chart shows the latest trades. Day history uses five-minute candles. After a feed gap, an unfinished game continues automatically on the first fresh swap. The watcher evaluates that price with the original entry. Press Pause to keep the game paused until you choose Resume. Missed movements cannot be reconstructed. Keep this page open. Refreshing resets the window.</small></details>
 <footer>THE WINDOW GAME &nbsp; / &nbsp; <span id="footPair"></span></footer></main>
@@ -128,5 +133,5 @@
 <script src="assets/vhouse-auth.js"></script>
 <script src="assets/vhouse-market-data.js?v=sol1"></script>
 <script src="assets/wallet-controller.js?v=supabaseBalance1"></script>
-<script src="assets/vboy.js?v=tradeRefresh1"></script>
-<script src="assets/window.js?v=tradeRefresh1"></script></body></html>
+<script src="assets/vboy.js?v=roundFees1"></script>
+<script src="assets/window.js?v=roundFees1"></script></body></html>

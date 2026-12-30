@@ -189,13 +189,13 @@ const broker=(()=>{
     const {mark,time,lamports,sol,reason,signature}=purchase;
     const cost=Number(lamports)/1e9*sol;
     purchase.recorded=true;
-    confirmedBuy(reason,{signature,tradePrice:mark,cost,qty:cost/mark,fee:0})
+    confirmedBuy(reason,{signature,tradePrice:mark,cost,qty:cost/mark,solRate:sol})
    }
   }else if(purchase.recorded&&sale){
    const exit=sale;
    purchase=sale=undefined;
    if(units){
-    confirmedSale(exit.reason,exit.vote,{signature:exit.signature,proceeds:units*exit.mark,fee:0})
+    confirmedSale(exit.reason,exit.vote,{signature:exit.signature,proceeds:units*exit.mark,solRate:exit.sol})
    }
   }
  }
@@ -223,7 +223,7 @@ const broker=(()=>{
    if(buying&&!direct){
     purchase={...signal,reason,signature,second:Math.floor(signal.time/1000)}
    }else if(!buying&&signal.allocation){
-    sale={reason,vote,signature,mark:signal.mark,time:signal.time}
+    sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
    awaitingRefresh.set(signature,{session:signal.session});
    if(seenDuringSubmit.has(signature))completed=signature;
