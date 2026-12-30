@@ -130,7 +130,7 @@ const broker=(()=>{
  async function sendOrder(buying,direct,signal){
   const {sol,lamports,allocation,session}=signal;
   check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  const b=buying?vboyWallet.balances:await vboyWallet.balance();
+  const b=vboyWallet.balances;
   if(!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
    const info=data.data?.attributes;
