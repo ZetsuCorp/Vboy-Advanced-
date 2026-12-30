@@ -5,6 +5,9 @@ const broker=(()=>{
  const market=window.VHouseMarketData;
  let asset,purchase,sale,checking=false;
  let solEntry=false;
+ let busy=false, pendingSide=null;
+ // Keep the turn reserved through submission and any lag in wallet updates.
+ function orderPending(){return busy||pendingSide!==null}
  const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
  function entered(){
   const v=$('solAmount').value;
@@ -71,18 +74,22 @@ const broker=(()=>{
  }
  function controls(){
   const ok=unlocked()&&vboyWallet.balances;
-  const blocked=!ok||!asset;
+  const balance=liveBalance();
+  if(!busy&&balance!==undefined&&pendingSide===/[1-9]/.test(balance)){
+   pendingSide=null;
+   previousGoal=undefined
+  }
+  const blocked=!ok||!asset||orderPending();
   if(blocked)$('play').disabled=true;
   const size=entered();
   $('buy').disabled=!!blocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked;
   vboyWallet.controls(checking);
-  const balance=liveBalance();
   put('stake',balance===undefined?'—':balance+' '+coin);
   if(balance!==undefined){
    reflectBalance(balance);
    displayTurn();
-   if(quote&&failedQuote!==quote.id)runGoal(balance)
+   if(!orderPending()&&quote&&failedQuote!==quote.id)runGoal(balance)
   }else{
    const panel=$('activeTurn');
    panel.dataset.side='';
@@ -151,7 +158,7 @@ const broker=(()=>{
   check(quantity>0n,'No tokens available to sell.');
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
- // Reports follow the wallet change. Order metadata never determines the mode.
+ // Reports follow the wallet change.
  function reflectBalance(balance){
   if(!purchase)return;
   if(/[1-9]/.test(balance)){
@@ -179,14 +186,19 @@ const broker=(()=>{
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
-  if(!asset||!unlocked()||!vboyWallet.balances)return;
+  if(orderPending()||!asset||!unlocked()||!vboyWallet.balances)return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
+  busy=true;
+  pendingSide=buying;
+  let submitted=false;
   try{
+   displayTurn();
    const response=await sendOrder(buying,direct,signal);
+   submitted=true;
    setMintDecimals(response.tokenDecimals);
    const {signature}=response;
    if(buying&&!direct){
@@ -197,9 +209,10 @@ const broker=(()=>{
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
    await vboyWallet.balance()
   }catch(e){
+   if(!submitted&&!e.uncertain)pendingSide=null;
    if(decision)failedQuote=quote?.id;
    message(e.message)
-  }finally{render()}
+  }finally{busy=false;render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return /[1-9]/.test(liveBalance())}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return pendingSide??/[1-9]/.test(liveBalance())}}
 })();
