@@ -148,11 +148,12 @@ const broker=(()=>{
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
   }
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
-  const held=raw(b[mint],mintDecimals);
+  const held=raw(liveBalance(),mintDecimals);
+  check(held>0n,'No tokens available to sell.');
   // Size a round from the wallet balance, never from estimated chart units.
   if(allocation)check(uint(b.accountRaw),'Token account balance unavailable.');
   const quantity=allocation?BigInt(b.accountRaw)-allocation.before:held;
-  check(quantity>0n,'No tokens available to sell.');
+  check(quantity>0n,'Wallet holds tokens, but this round shows no increase in the purchase account.');
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
  // Reports follow the wallet change. Order metadata never determines the mode.
