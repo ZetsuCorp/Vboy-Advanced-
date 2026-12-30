@@ -130,7 +130,7 @@ const broker=(()=>{
  async function sendOrder(buying,direct,signal){
   const {sol,lamports,allocation,session}=signal;
   check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  const b=buying?vboyWallet.balances:await vboyWallet.balance(allocation?.account);
+  const b=buying?vboyWallet.balances:await vboyWallet.balance();
   if(!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
    const info=data.data?.attributes;
@@ -148,10 +148,9 @@ const broker=(()=>{
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
   }
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
-  const held=raw(b[mint],mintDecimals);
-  // Size a round from the wallet balance, never from estimated chart units.
-  if(allocation)check(uint(b.accountRaw),'Token account balance unavailable.');
-  const quantity=allocation?BigInt(b.accountRaw)-allocation.before:held;
+  const held=raw(liveBalance(),mintDecimals);
+  const bought=allocation?.balanceAtBuy ? raw(allocation.balanceAtBuy,mintDecimals) : held;
+  const quantity=held<bought?held:bought;
   check(quantity>0n,'No tokens available to sell.');
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
@@ -162,6 +161,8 @@ const broker=(()=>{
    if(!purchase.recorded){
     const {mark,time,lamports,sol,reason,signature}=purchase;
     const cost=Number(lamports)/1e9*sol;
+    // Watcher BUY starts at zero. Keep the first funded Position for this round.
+    purchase.balanceAtBuy=balance;
     purchase.recorded=true;
     purchase.second=Math.floor((quote?.time??time)/1000);
     markChartFill(true,mark,time);
@@ -196,7 +197,7 @@ const broker=(()=>{
    setMintDecimals(response.tokenDecimals);
    const {signature}=response;
    if(buying&&!direct){
-    purchase={...signal,reason,signature,account:response.tokenAccount,before:BigInt(response.beforeRaw)}
+    purchase={...signal,reason,signature}
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,mark:signal.mark,time:signal.time}
    }else markChartFill(buying,signal.mark,signal.time);
