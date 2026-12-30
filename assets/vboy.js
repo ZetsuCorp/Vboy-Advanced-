@@ -46,13 +46,32 @@ const broker=(()=>{
   check(uint(a)&&(!b||uint(b))&&!/[1-9]/.test(b.slice(d)),'Invalid token amount.');
   return BigInt(a+b.padEnd(d,'0').slice(0,d))
  }
+ // Match the wallet response to the confirmed pool feed, in either arrival order.
+ const awaitingRefresh=new Map(),seenDuringSubmit=new Set();
+ let refreshDue=false;
+ function tradeConfirmed(signature){
+  if(!signature)return;
+  const trade=awaitingRefresh.get(signature);
+  if(!trade){
+   if(busy)seenDuringSubmit.add(signature);
+   return
+  }
+  awaitingRefresh.delete(signature);
+  if(trade.session!==vboyWallet.session||!unlocked())return;
+  if(trade.manualMarker)markChartFill(trade.buying,trade.mark,trade.time);
+  if(checking)refreshDue=true;
+  else $('refresh').click()
+ }
  async function refreshOrders(){
   if(checking)return;
   checking=true;render();
   try{
    await vboyWallet.reload();
    syncInputs();
-  }finally{checking=false;render()}
+  }finally{
+   checking=false;render();
+   if(refreshDue){refreshDue=false;if(unlocked())$('refresh').click()}
+  }
  }
  function pause(){
   active=recovering=false;paused=!!position;
@@ -112,7 +131,7 @@ const broker=(()=>{
   $('buy').onclick=()=>buttonOrder(true);
   $('sell').onclick=()=>buttonOrder(false);
   asset=validMint(mint)&&mint!==market.assets[0].mint;
-  vboyWallet.bind(asset?mint:null,()=>{endRun();pause();render()},refreshOrders);
+  vboyWallet.bind(asset?mint:null,()=>{awaitingRefresh.clear();seenDuringSubmit.clear();refreshDue=false;endRun();pause();render()},refreshOrders);
   if(mint)coin=mint.slice(0,6);
   if(mint)$('practice').href='window-game/?mint='+encodeURIComponent(mint);
   if(mint&&!asset)message('Use a token mint. SOL is the payment asset.');
@@ -196,7 +215,7 @@ const broker=(()=>{
   const previousSide=pendingSide;
   busy=true;
   pendingSide=buying;
-  let submitted=false;
+  let submitted=false,completed;
   try{
    displayTurn();
    const response=await sendOrder(buying,direct,signal);
@@ -207,17 +226,17 @@ const broker=(()=>{
     purchase={...signal,reason,signature}
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,mark:signal.mark,time:signal.time}
-   }else markChartFill(buying,signal.mark,signal.time);
+   }
+   awaitingRefresh.set(signature,{buying,session:signal.session,mark:signal.mark,time:signal.time,
+    manualMarker:direct&&(buying||!signal.allocation)});
+   if(seenDuringSubmit.has(signature))completed=signature;
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
   }catch(e){
    if(!submitted&&!e.uncertain)pendingSide=previousSide;
    if(decision)failedQuote=quote?.id;
    message(e.message)
-  }finally{busy=false;render()}
-  if(submitted){
-   try{await vboyWallet.reload()}catch(e){message(e.message)}
-   finally{render()}
-  }
+  }finally{seenDuringSubmit.clear();busy=false;render()}
+  if(completed)tradeConfirmed(completed)
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return /[1-9]/.test(liveBalance())}}
+ return {tradeConfirmed,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return /[1-9]/.test(liveBalance())}}
 })();
