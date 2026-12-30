@@ -122,13 +122,12 @@ const broker=(()=>{
   if(!run){run={limit:roundLimit,mint,session:vboyWallet.session}}
   return run.session===vboyWallet.session&&run.mint===mint&&run.limit===roundLimit
  }
- // Automatic sales use the current round quantity.
  let mintDecimals=null;
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
  async function sendOrder(buying,direct,signal){
-  const {sol,lamports,allocation,session}=signal;
+  const {sol,lamports,session}=signal;
   check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
   const b=vboyWallet.balances;
   if(!buying&&mintDecimals===null){
@@ -148,9 +147,7 @@ const broker=(()=>{
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
   }
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
-  const held=raw(liveBalance(),mintDecimals);
-  const bought=allocation?.balanceAtBuy ? raw(allocation.balanceAtBuy,mintDecimals) : held;
-  const quantity=held<bought?held:bought;
+  const quantity=raw(liveBalance(),mintDecimals);
   check(quantity>0n,'No tokens available to sell.');
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
@@ -161,8 +158,6 @@ const broker=(()=>{
    if(!purchase.recorded){
     const {mark,time,lamports,sol,reason,signature}=purchase;
     const cost=Number(lamports)/1e9*sol;
-    // Watcher BUY starts at zero. Keep the first funded Position for this round.
-    purchase.balanceAtBuy=balance;
     purchase.recorded=true;
     purchase.second=Math.floor((quote?.time??time)/1000);
     markChartFill(true,mark,time);
@@ -179,8 +174,6 @@ const broker=(()=>{
  }
  function dispatchGoal(buying,reason,vote){
   if(!active||!watching()||!run||rows.length>=run.limit)return;
-  // The automatic seller can spend only this round's acquisition.
-  if(!buying&&!purchase)return;
   if(lastGoalTrade===quote.id)return;
   lastGoalTrade=quote.id;
   buttonOrder(buying,{reason,vote})
