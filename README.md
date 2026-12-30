@@ -27,5 +27,9 @@ Turn market volatility into an opportunity for recurring earnings.
 
 Developed by Zetsu R&D
 A division of Zetsumetsu Corporation.
+© 2027 Zetsumetsu Corporation™  
+All systems, products, and materials are the property of Zetsumetsu Corporation.  
+Unauthorized use or reproduction is prohibited.
+Zetsumetsu EOe™ | Zetsu EDU™ | Zetsu R&D LLC - CAGE 20UB7 | © 2024 - 2027 Zetsumetsu Corporation™ | Artworqq Kevin Suber
 
 
