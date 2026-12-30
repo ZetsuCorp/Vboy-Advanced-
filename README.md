@@ -4,7 +4,6 @@
 
 V Boy Advanced tracks swaps in a Solana liquidity pool and runs a series of BUY → SELL rounds. Use the **Round simulator** to practice with fake SOL or the **VBoy wallet** to submit live orders. Both use the same chart and Goal rules.
 
-[Open V Boy Advanced](https://zetsucorp.github.io/Vboy-Advanced-/) · [Open the simulator](https://zetsucorp.github.io/Vboy-Advanced-/window-game/) · [Simulator guide](window-game/README.md)
 
 > **Live SELL uses the wallet’s entire available balance of the selected token**, including tokens held before the round. Pausing the Watcher leaves your holdings in place.
 
@@ -38,14 +37,5 @@ The controller waits for the token balance to reflect the order before allowing 
 
 Live reports estimate results from signal prices and exclude network fees. Check the wallet transaction for actual execution amounts. Simulator fills use a local practice balance and can differ from live results.
 
-## Run locally
 
-From the repository root, run `python3 -m http.server 8080`. Open [the simulator](http://localhost:8080/window-game/) or [the live interface](http://localhost:8080/). Both pages need network access for market data. Live orders also require the configured wallet services.
-
-| Source | Responsibility |
-| --- | --- |
-| [Shared chart and Watcher](assets/window.js) | Market feed, candles, CAPTURE, Goal, rounds and reports |
-| [Live controller](assets/vboy.js) | Turn selection, order dispatch and balance updates |
-| [Wallet controller](assets/wallet-controller.js) | PIN session, balances, history and submission |
-| [Simulator](window-game/simulator.js) | Paper orders and round accounting |
-| [Optional Yellowstone relay](relay/README.md) | Server setup for an additional market feed |
+ 
