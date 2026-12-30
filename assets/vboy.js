@@ -58,7 +58,6 @@ const broker=(()=>{
   }
   awaitingRefresh.delete(signature);
   if(trade.session!==vboyWallet.session||!unlocked())return;
-  if(trade.manualMarker)markChartFill(trade.buying,trade.mark,trade.time);
   if(checking)refreshDue=true;
   else $('refresh').click()
  }
@@ -81,11 +80,15 @@ const broker=(()=>{
  function liveBalance(){
   return unlocked()&&asset?vboyWallet.balances?.[mint]:undefined
  }
- function runGoal(balance){
-  const rawHeld=/[1-9]/.test(balance);
+ function sellTurn(){
+  return pendingSide??(!!purchase||/[1-9]/.test(liveBalance()))
+ }
+ function runGoal(){
+  const rawHeld=sellTurn();
   // One continuous Watcher signal is one action, including while the chart redraws.
   let goal;
   runWatcherGoal(rawHeld,purchase?.second,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
+   if(orderPending()||buying===rawHeld)return;
    goal=buying;
    if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
   },purchase?.mark);
@@ -109,7 +112,7 @@ const broker=(()=>{
   if(balance!==undefined){
    reflectBalance(balance);
    displayTurn();
-   if(!orderPending()&&quote&&failedQuote!==quote.id)runGoal(balance)
+   if(!busy&&quote&&failedQuote!==quote.id)runGoal()
   }else{
    const panel=$('activeTurn');
    panel.dataset.side='';
@@ -186,15 +189,12 @@ const broker=(()=>{
     const {mark,time,lamports,sol,reason,signature}=purchase;
     const cost=Number(lamports)/1e9*sol;
     purchase.recorded=true;
-    purchase.second=Math.floor((quote?.time??time)/1000);
-    markChartFill(true,mark,time);
     confirmedBuy(reason,{signature,tradePrice:mark,cost,qty:cost/mark,fee:0})
    }
   }else if(purchase.recorded&&sale){
    const exit=sale;
    purchase=sale=undefined;
    if(units){
-    markChartFill(false,exit.mark,exit.time);
     confirmedSale(exit.reason,exit.vote,{signature:exit.signature,proceeds:units*exit.mark,fee:0})
    }
   }
@@ -206,37 +206,36 @@ const broker=(()=>{
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
-  if(busy||(decision&&orderPending())||!asset||!unlocked()||!vboyWallet.balances)return;
+  if(busy||pendingSide===buying||(decision&&orderPending())||!asset||!unlocked()||!vboyWallet.balances)return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
-  const previousSide=pendingSide;
   busy=true;
-  pendingSide=buying;
-  let submitted=false,completed;
+  let completed;
   try{
    displayTurn();
    const response=await sendOrder(buying,direct,signal);
-   submitted=true;
+   pendingSide=buying;
    setMintDecimals(response.tokenDecimals);
    const {signature}=response;
    if(buying&&!direct){
-    purchase={...signal,reason,signature}
+    purchase={...signal,reason,signature,second:Math.floor(signal.time/1000)}
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,mark:signal.mark,time:signal.time}
    }
-   awaitingRefresh.set(signature,{buying,session:signal.session,mark:signal.mark,time:signal.time,
-    manualMarker:direct&&(buying||!signal.allocation)});
+   awaitingRefresh.set(signature,{session:signal.session});
    if(seenDuringSubmit.has(signature))completed=signature;
+   markChartFill(buying,signal.mark,signal.time);
+   displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
   }catch(e){
-   if(!submitted&&!e.uncertain)pendingSide=previousSide;
+   if(e.uncertain)pendingSide=buying;
    if(decision)failedQuote=quote?.id;
    message(e.message)
   }finally{seenDuringSubmit.clear();busy=false;render()}
   if(completed)tradeConfirmed(completed)
  }
- return {tradeConfirmed,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return /[1-9]/.test(liveBalance())}}
+ return {tradeConfirmed,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return sellTurn()}}
 })();
