@@ -79,8 +79,9 @@ const broker=(()=>{
    pendingSide=null;
    previousGoal=undefined
   }
-  const blocked=!ok||!asset||orderPending();
-  if(blocked)$('play').disabled=true;
+  const blocked=!ok||!asset||busy;
+  if(active||recovering)$('play').disabled=false;
+  else if(blocked||orderPending())$('play').disabled=true;
   const size=entered();
   $('buy').disabled=!!blocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked;
@@ -186,12 +187,13 @@ const broker=(()=>{
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
-  if(orderPending()||!asset||!unlocked()||!vboyWallet.balances)return;
+  if(busy||(decision&&orderPending())||!asset||!unlocked()||!vboyWallet.balances)return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
+  const previousSide=pendingSide;
   busy=true;
   pendingSide=buying;
   let submitted=false;
@@ -207,12 +209,15 @@ const broker=(()=>{
     sale={reason,vote,signature,mark:signal.mark,time:signal.time}
    }else markChartFill(buying,signal.mark,signal.time);
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
-   await vboyWallet.reload()
   }catch(e){
-   if(!submitted&&!e.uncertain)pendingSide=null;
+   if(!submitted&&!e.uncertain)pendingSide=previousSide;
    if(decision)failedQuote=quote?.id;
    message(e.message)
   }finally{busy=false;render()}
+  if(submitted){
+   try{await vboyWallet.reload()}catch(e){message(e.message)}
+   finally{render()}
+  }
  }
  return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return pendingSide??/[1-9]/.test(liveBalance())}}
 })();
