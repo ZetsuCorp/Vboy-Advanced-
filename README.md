@@ -1,3 +1,7 @@
+# V Boy Advanced
+
+**Zetsu R&D · The Window Game**
+ 
 V Boy Advanced
 A Volatility Harvester
 Zetsu R&D
@@ -24,9 +28,4 @@ Turn market volatility into an opportunity for recurring earnings.
 Developed by Zetsu R&D
 A division of Zetsumetsu Corporation.
 
-# V Boy Advanced
 
-**Zetsu R&D · The Window Game**
-
-
- 
