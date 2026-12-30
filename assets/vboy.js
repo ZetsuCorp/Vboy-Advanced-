@@ -207,7 +207,7 @@ const broker=(()=>{
     sale={reason,vote,signature,mark:signal.mark,time:signal.time}
    }else markChartFill(buying,signal.mark,signal.time);
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
-   await vboyWallet.balance()
+   await vboyWallet.reload()
   }catch(e){
    if(!submitted&&!e.uncertain)pendingSide=null;
    if(decision)failedQuote=quote?.id;
