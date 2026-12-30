@@ -40,7 +40,7 @@ const vboyWallet=(()=>{
  }
  function lock(){
   stream?.close();stream=null;accounts.clear();
-  balances=null;rate=0;
+  balances=null;tokenAccounts={};rate=0;
   version++;clearTimeout(timer);token='';until=0;
   $('pin').value='';$('records').open=false;
   $('unlockBtn').disabled=$('refresh').disabled=false;
@@ -54,7 +54,7 @@ const vboyWallet=(()=>{
   put('walletUSD',rate>0?'≈ '+dollars(Number(balances.SOL)*rate):'USD unavailable')
  }
  // Account changes refresh the same wallet strings used by manual Refresh.
- let stream,readId=0,appliedId=0,subscriptionId=0;
+ let tokenAccounts={},stream,readId=0,appliedId=0,subscriptionId=0;
  const accounts=new Set();
  function subscribe(address){
   if(!address||accounts.has(address)||stream?.readyState!==WebSocket.OPEN)return;
@@ -86,10 +86,11 @@ const vboyWallet=(()=>{
   if(id>appliedId){
    appliedId=id;
    balances=data.balances;
+   tokenAccounts=data.tokenAccounts||{};
    displayBalance();
-   for(const address of Object.keys(data.tokenAccounts||{}))subscribe(address)
+   for(const address of Object.keys(tokenAccounts))subscribe(address)
   }
-  return account?{...data.balances,accountRaw:data.tokenAccounts?.[account]}:balances
+  return account?{...balances,accountRaw:tokenAccounts[account]}:balances
  }
  async function submit(body){
   const response=await call(body.action==='buy-token'?wallet:'vboy-advanced-sale',body);
