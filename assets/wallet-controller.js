@@ -39,8 +39,7 @@ const vboyWallet=(()=>{
   for(const id of ['refresh','lock','records','walletGrid'])$(id).hidden=!open
  }
  function lock(){
-  stream?.close();stream=null;accounts.clear();
-  balances=null;tokenAccounts={};rate=0;
+  balances=null;rate=0;balanceRevision++;
   version++;clearTimeout(timer);token='';until=0;
   $('pin').value='';$('records').open=false;
   $('unlockBtn').disabled=$('refresh').disabled=false;
@@ -53,49 +52,35 @@ const vboyWallet=(()=>{
   put('walletSOL',balances.SOL+' SOL');
   put('walletUSD',rate>0?'≈ '+dollars(Number(balances.SOL)*rate):'USD unavailable')
  }
- // Account changes refresh the same wallet strings used by manual Refresh.
- let tokenAccounts={},stream,readId=0,appliedId=0,subscriptionId=0;
- const accounts=new Set();
- function subscribe(address){
-  if(!address||accounts.has(address)||stream?.readyState!==WebSocket.OPEN)return;
-  accounts.add(address);
-  stream.send(JSON.stringify({jsonrpc:'2.0',id:++subscriptionId,method:'accountSubscribe',
-   params:[address,{commitment:'confirmed',encoding:'base64'}]}))
- }
- function watchBalances(){
-  if(!asset||stream||!unlocked())return;
-  const ws=stream=new WebSocket('wss://solana-rpc.publicnode.com');
-  ws.onopen=()=>{if(stream===ws)subscribe(owner)};
-  ws.onmessage=async event=>{
-   if(stream!==ws||!unlocked())return;
-   try{
-    const data=JSON.parse(event.data);
-    if(data.error)throw Error(data.error.message);
-    if(data.method!=='accountNotification'&&data.id===undefined)return;
-    await balance();
-    if(stream===ws)render()
-   }catch(e){if(stream===ws)message(e.message)}
-  };
-  ws.onclose=()=>{if(stream===ws){stream=null;accounts.clear();message('Balance feed disconnected. Refresh wallet.')}}
+ // Share one Supabase read. An order invalidates any read started before submission.
+ let reading=null,balanceRevision=0;
+ async function readBalances(previous,session,revision,mint){
+  if(previous)await previous.catch(()=>{});
+  check(session===version&&unlocked(),'Wallet locked.');
+  if(revision!==balanceRevision)return null;
+  const data=await call(wallet,{action:'evaluate',mint});
+  if(revision!==balanceRevision)return null;
+  const keys=mint?['SOL',mint]:['SOL'];
+  check(unlocked()&&data.address===owner&&keys.every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
+  balances=data.balances;
+  displayBalance();
+  return data
  }
  async function balance(account){
-  const id=++readId;
-  const data=await call(wallet,{action:'evaluate',mint:asset});
-  const keys=asset?['SOL',asset]:['SOL'];
-  check(unlocked()&&data.address===owner&&keys.every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
-  if(id>appliedId){
-   appliedId=id;
-   balances=data.balances;
-   tokenAccounts=data.tokenAccounts||{};
-   displayBalance();
-   for(const address of Object.keys(tokenAccounts))subscribe(address)
+  if(!reading||reading.revision!==balanceRevision){
+   const request={revision:balanceRevision};
+   request.promise=readBalances(reading?.promise,version,balanceRevision,asset)
+    .finally(()=>{if(reading===request)reading=null});
+   reading=request
   }
-  return account?{...balances,accountRaw:tokenAccounts[account]}:balances
+  const data=await reading.promise;
+  if(!data)return balances;
+  return account?{...data.balances,accountRaw:data.tokenAccounts?.[account]}:data.balances
  }
  async function submit(body){
   const response=await call(body.action==='buy-token'?wallet:'vboy-advanced-sale',body);
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
-  subscribe(response.tokenAccount);
+  balanceRevision++;
   return response
  }
  async function refresh(){
@@ -108,7 +93,6 @@ const vboyWallet=(()=>{
  }
  async function reload(){
   const current=version;
-  watchBalances();
   await balance();
   const value=await window.VHouseMarketData.solPrice();
   check(current===version&&unlocked(),'Wallet locked.');
@@ -162,7 +146,7 @@ const vboyWallet=(()=>{
   owner,unlocked,message,balance,history,reload,
   get historyOpen(){return $('records').open},
   get balances(){return balances},get rate(){return rate},get session(){return version},
-  bind(mint,locked,refreshOrders){asset=mint;onLock=locked;onRefresh=refreshOrders},
+  bind(mint,locked,refreshOrders){if(asset!==mint)balanceRevision++;asset=mint;onLock=locked;onRefresh=refreshOrders},
   controls(checking){
    $('refresh').disabled=checking;
   },

@@ -219,5 +219,5 @@ const broker=(()=>{
    finally{render()}
   }
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return pendingSide??/[1-9]/.test(liveBalance())}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return /[1-9]/.test(liveBalance())}}
 })();
