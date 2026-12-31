@@ -625,7 +625,27 @@ const feeLedger=(()=>{
   })
  }
  function retry(){for(const t of trades.values())if(t.state==='unavailable'||t.state==='partial')send(t)}
- return {reset,add,round,summary,exportEvents,retry,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
+ function showCoverage(gross){
+  let total=0,known=0,pending=false,partial=false;
+  for(const t of trades.values()){
+   if(t.state==='pending')pending=true;
+   if(t.state!=='ready')partial=true;
+   if(t.network==null||!(t.rate>0))continue;
+   total+=t.usd??t.network*t.rate/1e9;
+   known++
+  }
+  if(trades.size&&!known){
+   put('goalFees',pending?'Fees pending':'Fees unavailable');
+   put('goalDelta','—');
+   return
+  }
+  const delta=Number((gross-total).toFixed(5));
+  put('goalFees','Fees $'+total.toFixed(5)+(partial?' partial':''));
+  const label=partial?'known fees':'fees';
+  put('goalDelta',delta===0?'Even with '+label:
+   (delta>0?'+$':'−$')+Math.abs(delta).toFixed(5)+(delta>0?' above ':' below ')+label)
+ }
+ return {reset,add,round,summary,exportEvents,retry,showCoverage,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
 })();
 if(!simulated&&$('retryFees'))$('retryFees').onclick=feeLedger.retry;
 function record(event,reason,extra={}){
@@ -1206,7 +1226,7 @@ function render(){
  put('closedStats',journal.length?summaryLine():'Reports are available after Play. Export before resetting or refreshing.');
  const ok=ready(),n=rows.length,d=position?dir:pick||(ok?call():0),ref=dir<0?high:entry,p=position?dir*(price-ref)/ref:0,f=units?units*price-stake:0,e=cap+f-startingAmount;
  put('status',live()?(simulated?'● Live prices · Fake SOL':'● Solana · wallet'):!mint?'Solana':pool?'Solana · Waiting':'Solana · Mint lookup','tag '+(live()?'g':'y'));
- put('balance',invalidAmount?'—':'$'+(cap+f).toFixed(4));put('goalDelta',goalText(e));put('earned',money(e),'big '+col(e));put('rounds',n+' / '+(invalidRounds?'—':roundLimit));put('wins',rows.filter(r=>r.net>0).length+' profitable');put('total',clock(total));
+ put('balance',invalidAmount?'—':'$'+(cap+f).toFixed(4));if(simulated||!$('goalFees'))put('goalDelta',goalText(e));else feeLedger.showCoverage(e);put('earned',money(e),'big '+col(e));put('rounds',n+' / '+(invalidRounds?'—':roundLimit));put('wins',rows.filter(r=>r.net>0).length+' profitable');put('total',clock(total));
  put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');const move=goalMove();
  put('change',move===null?'—':pct(move),'big '+col(move));
  put('stamp',quote?'Latest swap · '+new Date(quote.time).toLocaleTimeString('en-US',{timeZone:zone})+' ET':'Waiting for a timestamped trade');
