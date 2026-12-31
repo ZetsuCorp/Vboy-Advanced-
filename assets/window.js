@@ -2,7 +2,9 @@
 const $=id=>document.getElementById(id),put=(id,s,c)=>{let e=$(id);e.textContent=s;if(c!==undefined)e.className=c},col=n=>n>0?'g':n<0?'r':'y',money=n=>(n<0?'−':n>0?'+':'')+'$'+Math.abs(n).toFixed(4),pct=n=>(n>0?'+':'')+n.toFixed(3)+'%',side=d=>d===1?'BUY':'SELL',clock=t=>Math.floor(t/60).toString().padStart(2,'0')+':'+Math.floor(t%60).toString().padStart(2,'0');
 const api='https://api.geckoterminal.com/api/v2/networks/solana/',zone='America/Detroit',dayKey=t=>new Date(t).toLocaleDateString('en-US',{timeZone:zone});
 const simulated=broker.simulated===true;
-const mint=(new URLSearchParams(location.search).get('mint')||'').trim();
+const marketQuery=new URLSearchParams(location.search);
+const mint=(marketQuery.get('mint')||'').trim();
+const chosenPool=simulated?'':marketQuery.get('pool')||'';
 let coin='Token',pool='',leg='',venue='',feedNote='Paste a Solana mint address and press Load.',historyNote='',historyRetry=0;
 let quote=null,opening=0,dateKey='',series=[],daily=[],moves=[],price=0,historyBusy=false,historyStamp=0;
 // Pace cached swap batches by their original timestamps. The round timer still uses wall time.
@@ -433,15 +435,29 @@ async function refreshMarketCap(){
  }
 }
 async function lookupPool(token){
-  const r=await request('tokens/'+token+'/pools?include=base_token,quote_token');
+  const chosen=token===mint?chosenPool:'';
+  if(chosen&&!validMint(chosen))return {};
+  const path=chosen?'pools/'+chosen:'tokens/'+token+'/pools';
+  const r=await request(path+'?include=base_token,quote_token');
   const id='solana_'+token,sideOf=x=>['base','quote'].find(k=>x.relationships[k+'_token'].data.id===id);
-  const x=r.data.find(x=>sideOf(x)&&validMint(x.attributes.address));
+  const candidates=Array.isArray(r.data)?r.data:[r.data];
+  const x=candidates.find(pair=>{
+   if(!pair||!validMint(pair.attributes.address))return false;
+   const side=sideOf(pair);
+   if(!side)return false;
+   if(simulated)return true;
+   if(chosen&&pair.attributes.address!==chosen)return false;
+   const other=pair.relationships[side==='base'?'quote_token':'base_token'].data.id;
+   const dex=pair.relationships.dex.data.id;
+   return other==='solana_'+window.VHouseMarketData.assets[0].mint&&
+    /^(?:meteora(?:[-_](?:dlmm|damm[-_]?v2|v2|dlmm[-_]?v2))?|dlmm|damm[-_]?v2)$/i.test(dex);
+  });
   return {r,id,sideOf,x}
 }
 async function resolveMint(){
  try{
   const {r,id,sideOf,x}=await lookupPool(mint);
-  if(!x){feedNote='No indexed Solana pool for this mint. Check the address.';return}
+  if(!x){feedNote=simulated?'No indexed Solana pool for this mint. Check the address.':'No matching Meteora SOL pool for this mint.';return}
   const t=r.included?.find(x=>x.id===id)?.attributes||{},a=x.attributes;
   broker.setMintDecimals(t.decimals);
   coin=t.symbol||mint.slice(0,6);venue=x.relationships.dex.data.id;leg=sideOf(x);pool=a.address;
@@ -462,10 +478,12 @@ function marketSetup(){
   e.preventDefault();const code=$('coin').value.trim();
   if(!validMint(code)){put('inputError','Enter a valid Solana mint address.');return}
   put('inputError','');
-  if(code===mint&&pool)return;
+  const selected=$('coin').selectedPool;
+  const chosen=!simulated&&selected?.mint===code?selected.pool:'';
+  if(code===mint&&pool&&(!chosen||chosen===pool))return;
   if(broker.busy||units){put('inputError','Finish the current order or position before changing tokens.');return}
   if((active||position||rows.length)&&!confirm('Load another token and reset this window?')){$('coin').value=mint;return}
-  location.search='?mint='+encodeURIComponent(code)
+  location.search='?mint='+encodeURIComponent(code)+(chosen?'&pool='+encodeURIComponent(chosen):'')
  };
  if(pool)return;
  if(validMint(mint)){feedNote='Looking up this Solana mint…';resolveMint()}

@@ -151,12 +151,11 @@ const broker=(()=>{
    route={venue:selected.venue,pool:selected.pool};
   }else if(direct&&(token!==mint||!pool)){
    const {x}=await lookupPool(token);
-   check(x,'No indexed Solana pool for this mint.');
+   check(x,'No matching Meteora SOL pool for this mint.');
    route={venue:x.relationships.dex.data.id,pool:x.attributes.address};
   }
   if(direct){
    check($('coin').value.trim()===token&&$('coin').selectedPool===selected,'Selected token changed.');
-   if(/meteora|^dlmm$|^damm[-_]v2$/i.test(route.venue))route.meteora=true;
   }
   if(!direct&&!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
@@ -169,7 +168,7 @@ const broker=(()=>{
    check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
    check(ready(),'Chart unavailable.');
   }
-  const params={goal:true,fast:true,...route,mint:token,availableSOL:String(raw(b.SOL,9))};
+  const params={goal:true,fast:true,meteora:true,...route,mint:token,availableSOL:String(raw(b.SOL,9))};
   if(buying){
    check(lamports>0n,'Enter a valid trade amount.');
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
@@ -219,6 +218,7 @@ const broker=(()=>{
   if(!validMint(token)||token===market.assets[0].mint)return message('Enter a valid token mint.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={token,buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
+   beforeRaw:buying&&!direct?String(vboyWallet.holding(token)?.raw??0n):undefined,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
   busy=true;
   try{
@@ -231,7 +231,7 @@ const broker=(()=>{
    setMintDecimals(response.tokenDecimals);
    const {signature}=response;
    if(buying&&!direct){
-    purchase={...signal,beforeRaw:response.beforeRaw,reason,signature,second:Math.floor(signal.time/1000)}
+    purchase={...signal,reason,signature,second:Math.floor(signal.time/1000)}
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
