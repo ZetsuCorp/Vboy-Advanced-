@@ -432,11 +432,15 @@ async function refreshMarketCap(){
   capLoading=false
  }
 }
+async function lookupPool(token){
+  const r=await request('tokens/'+token+'/pools?include=base_token,quote_token');
+  const id='solana_'+token,sideOf=x=>['base','quote'].find(k=>x.relationships[k+'_token'].data.id===id);
+  const x=r.data.find(x=>sideOf(x)&&validMint(x.attributes.address));
+  return {r,id,sideOf,x}
+}
 async function resolveMint(){
  try{
-  const r=await request('tokens/'+mint+'/pools?include=base_token,quote_token');
-  const id='solana_'+mint,sideOf=x=>['base','quote'].find(k=>x.relationships[k+'_token'].data.id===id);
-  const x=r.data.find(x=>sideOf(x)&&validMint(x.attributes.address));
+  const {r,id,sideOf,x}=await lookupPool(mint);
   if(!x){feedNote='No indexed Solana pool for this mint. Check the address.';return}
   const t=r.included?.find(x=>x.id===id)?.attributes||{},a=x.attributes;
   broker.setMintDecimals(t.decimals);

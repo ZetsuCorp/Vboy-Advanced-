@@ -88,8 +88,9 @@ const broker=(()=>{
   if(active||recovering)$('play').disabled=false;
   else if(blocked)$('play').disabled=true;
   const size=entered();
-  $('buy').disabled=!!blocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
-  $('sell').disabled=!!blocked;
+  const manualBlocked=!ok||busy;
+  $('buy').disabled=manualBlocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
+  $('sell').disabled=manualBlocked;
   put('stake',balance===undefined?'—':balance+' '+coin);
   if(balance!==undefined){
    reflectBalance(balance);
@@ -103,7 +104,7 @@ const broker=(()=>{
   }
   $('reset').disabled=!!units;
   $('coin').disabled=!!units;
-  $('solAmount').disabled=amountInput.disabled||!vboyWallet.rate;
+  $('solAmount').disabled=amountInput.disabled;
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',ok?vboyWallet.balances.SOL+' SOL':'—');
   put('nextSol',units?'After sale':over?'Complete':size>0n?toSOL(size):'—');
@@ -120,7 +121,7 @@ const broker=(()=>{
   if(mint)coin=mint.slice(0,6);
   if(mint)$('practice').href='window-game/?mint='+encodeURIComponent(mint);
   if(mint&&!asset)message('Use a token mint. SOL is the payment asset.');
-  $('solAmount').oninput=()=>{solEntry=true;syncInputs()};
+  $('solAmount').oninput=()=>{solEntry=true;syncInputs();if(!vboyWallet.rate)render()};
   $('watch').onchange=()=>{
    endRun();if(watching())pick=0;
    if((active&&!position)||(position&&watching())){pause();message('Resume to start the watcher.')}
@@ -140,9 +141,17 @@ const broker=(()=>{
  }
  async function sendOrder(buying,direct,signal){
   const {sol,lamports,session}=signal;
-  check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
+  if(!direct)check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
   const b=vboyWallet.balances;
-  if(!buying&&mintDecimals===null){
+  const token=signal.token;
+  let route={venue,pool};
+  if(direct&&(token!==mint||!pool)){
+   const {x}=await lookupPool(token);
+   check(x,'No indexed Solana pool for this mint.');
+   route={venue:x.relationships.dex.data.id,pool:x.attributes.address};
+  }
+  if(direct)check($('coin').value.trim()===token,'Selected token changed.');
+  if(!direct&&!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
    const info=data.data?.attributes;
    check(info?.address===mint,'Token mint mismatch.');
@@ -153,10 +162,15 @@ const broker=(()=>{
    check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
    check(ready(),'Chart unavailable.');
   }
-  const params={goal:true,fast:true,venue,pool,mint,availableSOL:String(raw(b.SOL,9))};
+  const params={goal:true,fast:true,...route,mint:token,availableSOL:String(raw(b.SOL,9))};
   if(buying){
    check(lamports>0n,'Enter a valid trade amount.');
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
+  }
+  if(direct){
+   const holding=vboyWallet.holding(token);
+   check(holding,'No tokens available to sell.');
+   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(holding.raw),decimals:holding.d})
   }
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
   const quantity=raw(liveBalance(),mintDecimals);
@@ -191,16 +205,22 @@ const broker=(()=>{
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
-  if(busy||!asset||!unlocked()||!vboyWallet.balances)return;
+  if(busy||!unlocked()||!vboyWallet.balances)return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
-  if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
+  const token=$('coin').value.trim();
+  if(!direct&&token!==mint)return message('Load the selected mint before trading.');
+  if(!validMint(token)||token===market.assets[0].mint)return message('Enter a valid token mint.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
+  const signal={token,buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
   busy=true;
   try{
    displayTurn();
    const response=await sendOrder(buying,direct,signal);
+   if(token!==mint){
+    message('Submitted '+(buying?'BUY':'SELL')+' · '+token+'.');
+    return
+   }
    setMintDecimals(response.tokenDecimals);
    const {signature}=response;
    if(buying&&!direct){

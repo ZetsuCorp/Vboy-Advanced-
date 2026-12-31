@@ -5,6 +5,7 @@ const vboyWallet=(()=>{
  const put=(id,value)=>{$(id).textContent=value};
  const owner='9NNkw2LLC9Xx9vxzTxfUj3hYvopMLNnfeL3A5uXjbJtT';
  const wallet='vboy-advanced-wallet';
+ let tokenTotals=new Map();
  let asset=null,balances=null,rate=0,onLock=()=>{},onChange=()=>{};
  let token='',until=0,timer,version=0;
  const unlocked=()=>!!token&&until>Date.now();
@@ -95,6 +96,7 @@ const vboyWallet=(()=>{
     lines.push(line)
    }
    if(balances?.SOL!==next.SOL&&Date.now()-pricedAt>30000)price();
+   tokenTotals=totals;
    balances=next;
    $('tokens').replaceChildren(...lines);
    displayBalance();queueMicrotask(()=>{if(current())onChange()})
@@ -243,6 +245,7 @@ const vboyWallet=(()=>{
   owner,unlocked,message,history,
   tradeFees:(signature,mint,side)=>call('vboy-trade-fees',{signature,mint,side}),
   get historyOpen(){return $('records').open},
+  holding(mint){return balances&&tokenTotals.get(mint)},
   get balances(){return balances},get rate(){return rate},get session(){return version},
   bind(mint,locked,changed){
    asset=mint;onLock=locked;onChange=changed;
