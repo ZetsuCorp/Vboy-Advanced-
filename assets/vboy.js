@@ -81,7 +81,7 @@ const broker=(()=>{
   return unlocked()&&asset?vboyWallet.balances?.[mint]:undefined
  }
  function sellTurn(){
-  return pendingSide??(!!purchase||/[1-9]/.test(liveBalance()))
+  return /[1-9]/.test(liveBalance())
  }
  function runGoal(){
   const rawHeld=sellTurn();
@@ -229,7 +229,6 @@ const broker=(()=>{
   const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
   busy=true;
-  let completed;
   try{
    displayTurn();
    const response=await sendOrder(buying,direct,signal);
@@ -241,8 +240,9 @@ const broker=(()=>{
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
-   awaitingRefresh.set(signature,{session:signal.session});
-   if(seenDuringSubmit.has(signature))completed=signature;
+   if(!seenDuringSubmit.has(signature))awaitingRefresh.set(signature,{session:signal.session});
+   if(checking)refreshDue=true;
+   else $('refresh').click();
    markChartFill(buying,signal.mark,signal.time);
    displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
@@ -258,7 +258,6 @@ const broker=(()=>{
    if(decision)failedQuote=quote?.id;
    message(e.message)
   }finally{seenDuringSubmit.clear();busy=false;render()}
-  if(completed)tradeConfirmed(completed)
  }
  return {tradeConfirmed,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return sellTurn()}}
 })();
