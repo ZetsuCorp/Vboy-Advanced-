@@ -71,7 +71,11 @@
   if(!samples.length)return;
   p.volatility=100*Math.sqrt(samples.reduce((sum,c)=>sum+Math.log(c.close/c.open)**2,0)/samples.length)
  }
- function rank(data,small){
+ // Discount activity in shallow pools relative to the entered order, without excluding any mint.
+ function depth(p,size){
+  return p.liquidity/(p.liquidity+2*size)
+ }
+ function rank(data,small,size){
   const weights=small?[40,30,20,10]:[10,25,30,35];
   const metrics=['volatility','tpm','fee','liquidity'];
   const complete=data.filter(p=>metrics.every(k=>p[k]!=null)&&p.vol5!=null);
@@ -82,7 +86,7 @@
     const ties=complete.filter(q=>q[k]===p[k]).length;
     return 1-(better+ties/2)/complete.length
    });
-   p.score=Math.round(points.reduce((n,v,i)=>n+weights[i]*v,0))
+   p.score=Math.round(depth(p,size)*points.reduce((n,v,i)=>n+weights[i]*v,0))
   }
   return data.sort((a,b)=>(b.score??-1)-(a.score??-1)||b.volume-a.volume)
  }
@@ -113,6 +117,7 @@
  }
  async function discover(){
   if(button.disabled)return;
+  const size=Math.max(0,number(byId('startingAmount').value)??0);
   button.disabled=true;button.textContent='Scanning…';status.textContent='Checking Meteora SOL pools…';
   for(const list of lists)list.replaceChildren();
   byId('d-scroll').scrollTop=0;
@@ -128,7 +133,7 @@
    for(let i=0;i<shortlist.length;i+=15)batches.push(activity(shortlist.slice(i,i+15)));
    await Promise.allSettled(batches);
    const sections=groups(shortlist).map(group=>unique(group.filter(p=>p.tpm!==0).sort((a,b)=>
-    (b.tpm??-1)-(a.tpm??-1)||b.volume-a.volume)).slice(0,10));
+    (b.tpm??-1)*depth(b,size)-(a.tpm??-1)*depth(a,size)||b.volume-a.volume)).slice(0,10));
    const candidates=sections.flat(),end=Math.floor(Date.now()/1000);
    // Four requests per batch, below Meteora's per-second limit.
    for(let i=0;i<candidates.length;i+=4){
@@ -136,7 +141,7 @@
     await Promise.allSettled(candidates.slice(i,i+4).map(p=>swings(p,end)))
    }
    sections.forEach((group,i)=>{
-    const nodes=rank(group,i===0).map(card);
+    const nodes=rank(group,i===0,size).map(card);
     lists[i].replaceChildren(...(nodes.length?nodes:[node('span','d-empty','No matching active pools in this scan.')]))
    });
    const ranked=candidates.filter(p=>p.score!=null).length;
