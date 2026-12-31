@@ -1188,7 +1188,8 @@ function displayGoal(holding){
 }
 function displayTurn(){
  const holding=broker.sellTurn??(units>0||chartFills.at(-1)?.buy);
- displayGoal(holding);
+ // Live BUY uses the same selected-token amount as the Position field.
+ displayGoal(simulated ? holding : Number(vboyWallet.balances?.[mint]) !== 0);
  const panel=$('activeTurn'),side=holding?'SELL':'BUY';
  if(panel.dataset.side===side)return;
  panel.dataset.side=side;
