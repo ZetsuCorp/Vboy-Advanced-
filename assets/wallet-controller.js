@@ -39,7 +39,7 @@ const vboyWallet=(()=>{
   for(const id of ['refresh','lock','records','walletGrid'])$(id).hidden=!open
  }
  function lock(){
-  balances=null;rate=0;balanceRevision++;
+  balances=null;rate=0;balanceRevision++;tokenKeys.clear();
   version++;clearTimeout(timer);token='';until=0;
   $('pin').value='';$('records').open=false;
   $('unlockBtn').disabled=$('refresh').disabled=false;
@@ -52,24 +52,61 @@ const vboyWallet=(()=>{
   put('walletSOL',balances.SOL+' SOL');
   put('walletUSD',rate>0?'≈ '+dollars(Number(balances.SOL)*rate):'USD unavailable')
  }
- // Share one Supabase read. An order invalidates any read started before submission.
+ // Unlock/manual reads discover accounts. A confirmed order uses one snapshot.
+ const tokenKeys=new Set();
+ async function confirmedBalances(mint,slot){
+  const keys=[owner,...tokenKeys];
+  const failure='Wallet refresh failed. Balances may be outdated.';
+  check(mint&&keys.length>1&&keys.length<=100,failure);
+  const response=await fetch('https://solana-rpc.publicnode.com',{
+   method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',
+   signal:AbortSignal.timeout(6000),
+   body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getMultipleAccounts',
+    params:[keys,{encoding:'jsonParsed',commitment:'confirmed',minContextSlot:slot}]})
+  });
+  check(response.ok,failure);
+  const {result}=await response.json();
+  const accounts=result?.value,sol=accounts?.[0]?.lamports;
+  check(result?.context?.slot>=slot&&Array.isArray(accounts)&&accounts.length===keys.length&&
+   Number.isSafeInteger(sol)&&sol>=0,failure);
+  const tokenAccounts=Object.create(null);
+  let total=0n,decimals;
+  for(let i=1;i<keys.length;i++){
+   if(accounts[i]===null)continue;
+   const info=accounts[i]?.data?.parsed?.info,amount=info?.tokenAmount;
+   check(info?.owner===owner&&info.mint===mint&&typeof amount?.amount==='string'&&
+    /^\d+$/.test(amount.amount)&&Number.isInteger(amount.decimals)&&amount.decimals>=0&&
+    amount.decimals<=255&&(decimals===undefined||decimals===amount.decimals),failure);
+   tokenAccounts[keys[i]]=amount.amount;
+   total+=BigInt(amount.amount);decimals=amount.decimals
+  }
+  function decimal(value,d){
+   const digits=String(value).padStart(d+1,'0');
+   return d?(digits.slice(0,-d)+'.'+digits.slice(-d)).replace(/0+$/,'').replace(/\.$/,''):digits
+  }
+  return {address:owner,balances:{SOL:decimal(sol,9),[mint]:decimal(total,decimals??0)},tokenAccounts}
+ }
+ // Share one balance read. An order invalidates any read started before submission.
  let reading=null,balanceRevision=0;
- async function readBalances(previous,session,revision,mint){
+ async function readBalances(previous,session,revision,mint,slot){
   if(previous)await previous.catch(()=>{});
   check(session===version&&unlocked(),'Wallet locked.');
   if(revision!==balanceRevision)return null;
-  const data=await call(wallet,{action:'evaluate',mint});
+  const data=slot?await confirmedBalances(mint,slot):await call(wallet,{action:'evaluate',mint});
   if(revision!==balanceRevision)return null;
   const keys=mint?['SOL',mint]:['SOL'];
   check(unlocked()&&data.address===owner&&keys.every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
+  if(!slot)tokenKeys.clear();
+  for(const key of Object.keys(data.tokenAccounts||{}))tokenKeys.add(key);
   balances=data.balances;
   displayBalance();
   return data
  }
- async function balance(account){
+ async function balance(account,slot){
+  if(slot)balanceRevision++;
   if(!reading||reading.revision!==balanceRevision){
    const request={revision:balanceRevision};
-   request.promise=readBalances(reading?.promise,version,balanceRevision,asset)
+   request.promise=readBalances(reading?.promise,version,balanceRevision,asset,slot)
     .finally(()=>{if(reading===request)reading=null});
    reading=request
   }
@@ -81,6 +118,7 @@ const vboyWallet=(()=>{
   const response=await call(body.action==='buy-token'?wallet:'vboy-advanced-sale',body);
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
   balanceRevision++;
+  if(asset===body.mint&&response.tokenAccount)tokenKeys.add(response.tokenAccount);
   return response
  }
  async function refresh(){
@@ -91,9 +129,9 @@ const vboyWallet=(()=>{
    await reload()
   }catch(e){if(current===version)message(e.message)}
  }
- async function reload(){
+ async function reload(slot){
   const current=version;
-  await balance();
+  await balance(undefined,slot);
   const value=await window.VHouseMarketData.solPrice();
   check(current===version&&unlocked(),'Wallet locked.');
   check(Number.isFinite(value)&&value>0,'SOL price unavailable.');
@@ -147,7 +185,7 @@ const vboyWallet=(()=>{
   tradeFees:(signature,mint,side)=>call('vboy-trade-fees',{signature,mint,side}),
   get historyOpen(){return $('records').open},
   get balances(){return balances},get rate(){return rate},get session(){return version},
-  bind(mint,locked,refreshOrders){if(asset!==mint)balanceRevision++;asset=mint;onLock=locked;onRefresh=refreshOrders},
+  bind(mint,locked,refreshOrders){if(asset!==mint){balanceRevision++;tokenKeys.clear()}asset=mint;onLock=locked;onRefresh=refreshOrders},
   controls(checking){
    $('refresh').disabled=checking;
   },
