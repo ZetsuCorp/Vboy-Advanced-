@@ -560,6 +560,10 @@ const feeLedger=(()=>{
   if(Number.isSafeInteger(data.network)&&data.network>=0)item.network=data.network;
   if(Number.isSafeInteger(data.swap)&&data.swap>=0)item.swap=data.swap;
   if(Number.isSafeInteger(data.delta)&&item.rate>0){
+   if(item.standalone){
+    journal.push(item.standalone);
+    delete item.standalone
+   }
    item.delta=data.delta;
    item.raw=data.raw;
    item.decimals=data.decimals;
@@ -617,27 +621,39 @@ const feeLedger=(()=>{
    if(item.delta!=null&&item.usd==null)partial(item,e.message||'Fee details unavailable')
   }
  }
+ function verifyStandalone(event,order){
+  if(trades.has(order.signature))return;
+  const entry=record(event,order.reason,{round:'',signature:order.signature,round_net:'',sale_net:'',fill_usd:''});
+  add(entry,order.sol);
+  trades.get(order.signature).standalone=entry
+ }
  function add(event,rate){
   if(!event.signature||trades.has(event.signature))return;
   const item={signature:event.signature,side:event.event,owner:vboyWallet.owner,pool,mint,rate};
   trades.set(item.signature,item);
-  if(!rounds.has(event.round))rounds.set(event.round,{});
-  rounds.get(event.round)[item.side]=item;
+  if(event.round){
+   if(!rounds.has(event.round))rounds.set(event.round,{buys:[]});
+   const group=rounds.get(event.round);
+   if(item.side==='BUY')group.buys.push(item);
+   else group.SELL=item
+  }
   item.state="pending";
   setTimeout(()=>{if(trades.get(item.signature)===item)send(item)},0)
  }
  function round(n){
-  const {BUY,SELL}=rounds.get(n)||{};
-  const pair=[BUY,SELL];
+  const {buys=[],SELL}=rounds.get(n)||{};
+  const pair=[...buys,SELL];
   const pending=pair.some(t=>t?.state==='pending');
-  const usd=pair.every(t=>t?.usd!=null)?BUY.usd+SELL.usd:null;
+  const usd=pair.every(t=>t?.usd!=null)?pair.reduce((sum,t)=>sum+t.usd,0):null;
   const label=usd!=null?'$'+usd.toFixed(5):pending?'Pending':'Incomplete';
-  if(pair.some(t=>t?.delta==null))return {usd,label,status:pending?'Pending':'Incomplete'};
-  if(BUY.raw!==SELL.raw||BUY.decimals!==SELL.decimals)return {usd,label,status:'Quantity mismatch'};
+  if(!buys.length||pair.some(t=>t?.delta==null))return {usd,label,status:pending?'Pending':'Incomplete'};
+  const quantity=buys.reduce((sum,t)=>sum+BigInt(t.raw),0n);
+  if(quantity!==BigInt(SELL.raw)||buys.some(t=>t.decimals!==SELL.decimals))return {usd,label,status:'Quantity mismatch'};
   // Signed wallet changes already include swap and network fees.
-  const net=(SELL.delta*SELL.rate+BUY.delta*BUY.rate)/1e9;
-  return {usd,label,net,lamports:SELL.delta+BUY.delta,gross:usd==null?null:net+usd,
-   move:(SELL.fill/BUY.fill-1)*100}
+  const net=pair.reduce((sum,t)=>sum+t.delta*t.rate,0)/1e9;
+  const entryPrice=buys.reduce((sum,t)=>sum+t.fill*Number(t.raw),0)/Number(quantity);
+  return {usd,label,net,lamports:pair.reduce((sum,t)=>sum+t.delta,0),gross:usd==null?null:net+usd,
+   move:(SELL.fill/entryPrice-1)*100}
  }
  function summary(){
   if(!rows.length)return 'Closed round fees —';
@@ -652,7 +668,7 @@ const feeLedger=(()=>{
  function exportEvents(events){
   let running=0,closed=0;
   return events.map(e=>{
-   const t=trades.get(e.signature),f=e.event==='SELL'?round(e.round):null;
+   const t=trades.get(e.signature),f=e.event==='SELL'&&e.round?round(e.round):null;
    if(e.signature)running=running==null||t?.usd==null?null:running+t.usd;
    if(f)closed=closed==null||f.net==null?null:closed+f.net;
    const balance=closed==null?'':startingAmount+closed;
@@ -671,7 +687,7 @@ const feeLedger=(()=>{
   put('goalFees',summary());
   put('goalDelta',net==null?'—':goalText(net))
  }
- return {reset,add,round,summary,exportEvents,retry,showCoverage,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
+ return {reset,add,verifyStandalone,round,summary,exportEvents,retry,showCoverage,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
 })();
 if(!simulated&&$('retryFees'))$('retryFees').onclick=feeLedger.retry;
 function record(event,reason,extra={}){
@@ -747,7 +763,7 @@ function reportHTML(){
  '<section>'+table(['Round','Start','Wait','Ride','Swaps','Switches','Move',...(simulated?['Peak net','Giveback','Peak to sale','Net','Balance']:['Gross','Fees','Net','Balance'])],closed)+'</section>'+
  voteTable(events,table)+
  '<h2>Trade decisions</h2><p>Swap times are UTC. Multiple swaps can share a clock tick. Ride starts at BUY. Peak net estimates the result at the highest observed price before exit fees. Giveback compares that peak with confirmed sale net. Peak to sale measures active time since the first observation of that high.</p>'+
- '<section>'+table(['Round','Swap time','Action','Reason','Buy / sell USD','Speed %/s','Up / down / flat','Count / size','Swap USD','Fill USD','Sale net'],detail.map(e=>[e.round,e.swap_utc.slice(11,19),e.event,e.reason,e.sample_swaps?e.buy_volume_usd.toFixed(2)+' / '+e.sell_volume_usd.toFixed(2):'—',e.sample_swaps?e.velocity_pct_s.toFixed(3):'—',[e.up,e.down,e.flat].join(' / '),e.interval_count+' / '+e.interval_size,fmt(e.quote_usd),e.fill_usd?fmt(e.fill_usd):'—',e.sale_net===''?'—':money(e.sale_net)]))+'</section>'
+ '<section>'+table(['Round','Swap time','Action','Reason','Buy / sell USD','Speed %/s','Up / down / flat','Count / size','Swap USD','Fill USD','Sale net',...(simulated?[]:['Trade SOL','Fees SOL'])],detail.map(e=>[e.round,e.swap_utc.slice(11,19),e.event,e.reason,e.sample_swaps?e.buy_volume_usd.toFixed(2)+' / '+e.sell_volume_usd.toFixed(2):'—',e.sample_swaps?e.velocity_pct_s.toFixed(3):'—',[e.up,e.down,e.flat].join(' / '),e.interval_count+' / '+e.interval_size,fmt(e.quote_usd),e.fill_usd?fmt(e.fill_usd):'—',e.sale_net===''?'—':money(e.sale_net),...(simulated?[]:[e.execution_lamports===''?'—':e.execution_lamports/1e9,e.swap_fee_lamports===''?'—':(e.network_fee_lamports+e.swap_fee_lamports)/1e9])]))+'</section>'
 }
 function exportReport(csv){
  const url=URL.createObjectURL(new Blob([csv?reportCSV():reportHTML()],{type:csv?'text/csv;charset=utf-8':'text/html;charset=utf-8'}));
@@ -843,6 +859,7 @@ function feeRate(){return 0}
 // cap is free USD plus the cost basis (including the purchase fee) of any held coin.
 // Live chart marks are for the open position only. Closed results come from receipts.
 function buy(fill){
+ if(!simulated&&units){stake+=fill.cost;paid=stake;units+=fill.qty;return}
  stake=fill.cost;paid=simulated?stake-fill.fee:stake;units=fill.qty;if(simulated)fees+=fill.fee;
 }
 function sell(fill){
@@ -864,7 +881,16 @@ function enterRide(reason,vote=null){
  if(!simulated||!active||!position||units||!ready()||!freshTrade())return;
  broker.pressButton(true,reason,vote)
 }
+function recordStandalone(side,reason,signature,rate){
+ if(!startedAt)startedAt=new Date().toISOString();
+ observe(side,reason,{round:'',signature,round_net:'',sale_net:'',fill_usd:''});
+ feeLedger.add(journal.at(-1),rate)
+}
 function confirmedBuy(reason,fill){
+ if(!simulated&&!position){
+  if(!startedAt)startedAt=new Date().toISOString();
+  first=1;position=true;switches=realized=waiting=roundSwaps=0
+ }
 
  const mark=price;price=fill.tradePrice;
  const before=fees,signal=evidence,dipLow=capturedWindow?.low??low,dipHigh=capturedWindow?.high??high;
@@ -950,7 +976,8 @@ function confirmedSale(reason,vote,fill){
  if(rows.length===roundLimit||(!simulated&&startingAmount+(reportStats().net??0)<=0)){stopGame();return}
  const msg=!simulated?'Round '+rows.length+' · '+reason+' · Closed':'Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  if(!simulated&&active&&watching())startObservedRound();
- else begin();
+ else if(simulated||active)begin();
+ else{paused=false;dir=0;note=msg;return}
  note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 function startObservedRound(){

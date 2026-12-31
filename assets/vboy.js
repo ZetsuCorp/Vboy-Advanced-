@@ -4,6 +4,7 @@ const broker=(()=>{
  const {unlocked}=vboyWallet;
  const market=window.VHouseMarketData;
  let asset,purchase,sale;
+ const buys=[];
  let solEntry=false;
  let busy=false;
  const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
@@ -26,7 +27,7 @@ const broker=(()=>{
  }
  function fromUSD(){solEntry=false;syncInputs()}
  function clearAllocation(){
-  purchase=sale=previousGoal=undefined;lastGoalTrade=failedQuote=null;endRun();solEntry=false;$('solAmount').value=''
+  buys.length=0;purchase=sale=previousGoal=undefined;lastGoalTrade=failedQuote=null;endRun();solEntry=false;$('solAmount').value=''
  }
  let run=null;
  function endRun(){run=null}
@@ -68,13 +69,14 @@ const broker=(()=>{
     }
     // Read the existing fee record by signature. Pool fees are reflected in
     // tokens received and previewed SOL proceeds, even on a partial report.
-    const [entry]=feeLedger.exportEvents([{event:'BUY',signature:purchase.signature}]);
-    const fee=entry.network_fee_lamports;
-    if(!Number.isSafeInteger(fee)||fee<=0){
+    const entries=feeLedger.exportEvents(buys.map(b=>({event:'BUY',signature:b.signature})));
+    if(!entries.length||entries.some(e=>!Number.isSafeInteger(e.network_fee_lamports)||e.network_fee_lamports<=0)){
      message('RIDE · Waiting for BUY network fee.');
      return
     }
-    purchase.roundCost={buyLamports:String(purchase.lamports),buyFeeLamports:String(fee),beforeRaw:purchase.beforeRaw}
+    const fee=entries.reduce((n,e)=>n+e.network_fee_lamports,0);
+    const cost=buys.reduce((n,b)=>n+b.lamports,0n);
+    purchase.roundCost={buyLamports:String(cost),buyFeeLamports:String(fee),beforeRaw:buys[0].beforeRaw}
    }
    goal=buying;
    if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
@@ -166,20 +168,23 @@ const broker=(()=>{
  }
  // Reports follow the wallet change.
  function reflectBalance(balance){
-  if(!purchase)return;
   if(/[1-9]/.test(balance)){
-   if(!purchase.recorded){
-    const {mark,time,lamports,sol,reason,signature}=purchase;
-    const cost=Number(lamports)/1e9*sol;
-    purchase.recorded=true;
-    confirmedBuy(reason,{signature,tradePrice:mark,cost,qty:cost/mark,solRate:sol})
-   }
-  }else if(purchase.recorded&&sale){
+   if(!purchase||purchase.recorded)return;
+   const {mark,lamports,sol,reason,signature,beforeRaw}=purchase;
+   if(uint(beforeRaw)&&mintDecimals!==null){
+    if(raw(balance,mintDecimals)<=BigInt(beforeRaw))return
+   }else if(Number(balance)<=Number(purchase.priorBalance))return;
+   const cost=Number(lamports)/1e9*sol;
+   purchase.recorded=true;
+   buys.push(purchase);
+   confirmedBuy(reason,{signature,tradePrice:mark,cost,qty:mark>0?cost/mark:0,solRate:sol})
+  }else if(sale){
    const exit=sale;
+   const matched=buys.length>0;
+   buys.length=0;
    purchase=sale=undefined;
-   if(units){
-    confirmedSale(exit.reason,exit.vote,{signature:exit.signature,solRate:exit.sol})
-   }
+   if(matched)confirmedSale(exit.reason,exit.vote,{signature:exit.signature,solRate:exit.sol});
+   else recordStandalone('SELL',exit.reason,exit.signature,exit.sol)
   }
  }
  function dispatchGoal(buying,reason,vote){
@@ -193,7 +198,7 @@ const broker=(()=>{
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
+  const signal={buying,priorBalance:liveBalance(),allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
   busy=true;
   try{
@@ -201,10 +206,20 @@ const broker=(()=>{
    const response=await sendOrder(buying,direct,signal);
    setMintDecimals(response.tokenDecimals);
    const {signature}=response;
-   if(buying&&!direct){
-    purchase={...signal,beforeRaw:response.beforeRaw,reason,signature,second:Math.floor(signal.time/1000)}
-   }else if(!buying&&signal.allocation){
-    sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
+   // An intervening order can arrive before the prior balance notification.
+   // Preserve that signature for independent verification without replaying it.
+   if(purchase&&!purchase.recorded&&(buying||direct)){
+    if(purchase.direct)feeLedger.verifyStandalone('BUY',purchase);
+    purchase=buys.at(-1)
+   }
+   if(sale){
+    if(sale.direct)feeLedger.verifyStandalone('SELL',sale);
+    sale=undefined
+   }
+   if(buying){
+    purchase={...signal,direct,beforeRaw:response.beforeRaw,reason,signature,second:Math.floor(signal.time/1000)}
+   }else{
+    sale={direct,reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
    markChartFill(buying,signal.mark,signal.time);
    displayTurn();
