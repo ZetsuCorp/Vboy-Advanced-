@@ -63,9 +63,9 @@
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>ZETSU R&amp;D &nbsp; / &nbsp; THE WINDOW GAME &nbsp; · &nbsp; <a id="practice" target="_blank" rel="noopener" href="window-game/">Round simulator ↗</a></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
 <div class="row walletTop" id="walletTop"><b class="cap">VBoy wallet</b><span id="funds" class="v"></span><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="VBoy PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
-<button id="refresh" hidden>Refresh</button><button id="lock" hidden>Lock</button></div>
+<button id="lock" hidden>Lock</button></div>
 <div id="walletGrid" hidden>
-<section class="walletBalance"><h2>Wallet balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small></section>
+<section class="walletBalance"><h2>SOL balance</h2><strong id="walletUSD">—</strong><small id="walletSOL">—</small><div id="tokens" style="font-size:12px;overflow-wrap:anywhere;max-height:9em;overflow:auto"></div></section>
 </div>
 <small id="walletStatus" role="status">Unlock with your VBoy PIN.</small>
 <details id="records" hidden><summary>Wallet history</summary><div id="walletLog"></div></details>
@@ -147,6 +147,6 @@
 <script src="assets/vhouse-public-config.js"></script>
 <script src="assets/vhouse-auth.js"></script>
 <script src="assets/vhouse-market-data.js?v=sol1"></script>
-<script src="assets/wallet-controller.js?v=refreshRecovery1"></script>
-<script src="assets/vboy.js?v=refreshRecovery1"></script>
+<script src="assets/wallet-controller.js?v=walletStream1"></script>
+<script src="assets/vboy.js?v=walletStream1"></script>
 <script src="assets/window.js?v=feeCoverage1"></script></body></html>

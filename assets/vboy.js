@@ -3,7 +3,7 @@
 const broker=(()=>{
  const {unlocked}=vboyWallet;
  const market=window.VHouseMarketData;
- let asset,purchase,sale,checking=false;
+ let asset,purchase,sale;
  let solEntry=false;
  let busy=false;
  const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
@@ -43,86 +43,6 @@ const broker=(()=>{
   const [a,b='']=String(value).split('.');
   check(uint(a)&&(!b||uint(b))&&!/[1-9]/.test(b.slice(d)),'Invalid token amount.');
   return BigInt(a+b.padEnd(d,'0').slice(0,d))
- }
- // Confirmation and timeout share one refresh per submitted signature.
- const awaitingRefresh=new Map(),seenDuringSubmit=new Map();
- const confirmationTimeoutMs=5000;
- let walletSocket=null;
- function stopWalletFeed(){
-  const ws=walletSocket;
-  walletSocket=null;ws?.close();
-  for(const job of awaitingRefresh.values())clearTimeout(job.timer);
-  awaitingRefresh.clear();seenDuringSubmit.clear()
- }
- function trackRefresh(signature){
-  if(awaitingRefresh.has(signature))return;
-  const job={session:vboyWallet.session,slot:null,reading:false};
-  awaitingRefresh.set(signature,job);
-  if(seenDuringSubmit.has(signature)){
-   walletConfirmed(signature,seenDuringSubmit.get(signature));
-   return
-  }
-  job.timer=setTimeout(()=>{
-   if(awaitingRefresh.get(signature)===job&&job.slot===null)walletConfirmed(signature,0)
-  },confirmationTimeoutMs)
- }
- function walletConfirmed(signature,slot){
-  const job=awaitingRefresh.get(signature);
-  if(!job){
-   if(busy)seenDuringSubmit.set(signature,slot);
-   return
-  }
-  clearTimeout(job.timer);
-  if(!unlocked()||job.session!==vboyWallet.session){awaitingRefresh.delete(signature);return}
-  // A late confirmation can raise the minimum slot for a fallback in flight.
-  job.slot=Math.max(job.slot??0,slot);
-  if(!job.reading&&!checking)$('refresh').click()
- }
- function watchWallet(){
-  if(walletSocket||!unlocked())return;
-  const unavailable=()=>message('Wallet notifications offline. Use Refresh to update balances.');
-  let ws;
-  try{ws=new WebSocket('wss://solana-rpc.publicnode.com')}catch{unavailable();return}
-  walletSocket=ws;
-  let sub;
-  ws.onopen=()=>{
-   if(ws===walletSocket)ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',
-    params:[{mentions:[vboyWallet.owner]},{commitment:'confirmed'}]}))
-  };
-  ws.onmessage=({data})=>{
-   if(ws!==walletSocket||!unlocked())return;
-   const msg=JSON.parse(data);
-   if(msg.error){ws.close();return}
-   if(msg.id===1){sub=msg.result;return}
-   if(sub===undefined||msg.method!=='logsNotification'||msg.params?.subscription!==sub)return;
-   const {context,value}=msg.params.result;
-   if(value?.signature&&!value.err&&Number.isSafeInteger(context?.slot)&&context.slot>0)
-    walletConfirmed(value.signature,context.slot)
-  };
-  ws.onclose=()=>{
-   if(ws!==walletSocket)return;
-   walletSocket=null;
-   if(unlocked())unavailable()
-  }
- }
- async function refreshOrders(){
-  if(checking)return;
-  watchWallet();
-  const batch=[...awaitingRefresh].filter(([,job])=>job.slot!==null);
-  for(const [,job] of batch)job.reading=true;
-  const minimumSlot=()=>Math.max(...batch.map(([,job])=>job.slot));
-  checking=true;render();
-  try{
-   if(batch.length)await vboyWallet.reload(minimumSlot(),minimumSlot);
-   else await vboyWallet.reload();
-   syncInputs();
-  }finally{
-   for(const [signature,job] of batch){
-    if(awaitingRefresh.get(signature)===job)awaitingRefresh.delete(signature)
-   }
-   checking=false;render();
-   if(unlocked()&&[...awaitingRefresh.values()].some(job=>job.slot!==null))$('refresh').click()
-  }
  }
  function pause(){
   active=recovering=false;paused=!!position;
@@ -170,7 +90,6 @@ const broker=(()=>{
   const size=entered();
   $('buy').disabled=!!blocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked;
-  vboyWallet.controls(checking);
   put('stake',balance===undefined?'—':balance+' '+coin);
   if(balance!==undefined){
    reflectBalance(balance);
@@ -197,7 +116,7 @@ const broker=(()=>{
   $('buy').onclick=()=>buttonOrder(true);
   $('sell').onclick=()=>buttonOrder(false);
   asset=validMint(mint)&&mint!==market.assets[0].mint;
-  vboyWallet.bind(asset?mint:null,()=>{stopWalletFeed();endRun();pause();render()},refreshOrders);
+  vboyWallet.bind(asset?mint:null,()=>{endRun();pause();render()},()=>{syncInputs();render()});
   if(mint)coin=mint.slice(0,6);
   if(mint)$('practice').href='window-game/?mint='+encodeURIComponent(mint);
   if(mint&&!asset)message('Use a token mint. SOL is the payment asset.');
@@ -276,7 +195,6 @@ const broker=(()=>{
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
-  watchWallet();
   busy=true;
   try{
    displayTurn();
@@ -288,7 +206,6 @@ const broker=(()=>{
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
-   trackRefresh(signature);
    markChartFill(buying,signal.mark,signal.time);
    displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
@@ -302,7 +219,7 @@ const broker=(()=>{
    }
    if(decision)failedQuote=quote?.id;
    message(e.message)
-  }finally{seenDuringSubmit.clear();busy=false;render()}
+  }finally{busy=false;render()}
  }
  return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy},get sellTurn(){return sellTurn()}}
 })();
