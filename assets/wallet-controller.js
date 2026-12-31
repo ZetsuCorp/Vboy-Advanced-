@@ -52,61 +52,13 @@ const vboyWallet=(()=>{
   put('walletSOL',balances.SOL+' SOL');
   put('walletUSD',rate>0?'≈ '+dollars(Number(balances.SOL)*rate):'USD unavailable')
  }
- // Only use the public read endpoint when the unlocked wallet's balance RPC failed.
- async function backupBalances(mint){
-  const config={commitment:'confirmed'};
-  async function read(method,params){
-   const response=await fetch('https://solana-rpc.publicnode.com',{
-    method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',
-    signal:AbortSignal.timeout(6000),body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})
-   });
-   check(response.ok,'Balance read failed.');
-   const data=await response.json();
-   check(!data.error&&data.id===1&&data.result?.context,'Invalid balance response.');
-   return data.result.value
-  }
-  const [sol,accounts]=await Promise.all([
-   read('getBalance',[owner,config]),
-   mint?read('getTokenAccountsByOwner',[owner,{mint},{...config,encoding:'jsonParsed'}]):[]
-  ]);
-  check(Number.isSafeInteger(sol)&&sol>=0&&Array.isArray(accounts),'Invalid wallet balances.');
-  const tokenAccounts=Object.create(null);
-  let total=0n,decimals;
-  for(const row of accounts){
-   const info=row.account?.data?.parsed?.info,amount=info?.tokenAmount;
-   check(info?.owner===owner&&info.mint===mint&&typeof row.pubkey==='string'&&
-    !(row.pubkey in tokenAccounts)&&typeof amount?.amount==='string'&&/^\d+$/.test(amount.amount)&&
-    Number.isInteger(amount.decimals)&&amount.decimals>=0&&amount.decimals<=255&&
-    (decimals===undefined||decimals===amount.decimals),'Invalid token balance.');
-   decimals=amount.decimals;
-   tokenAccounts[row.pubkey]=amount.amount;
-   total+=BigInt(amount.amount)
-  }
-  function decimal(n,d){
-   const digits=String(n).padStart(d+1,'0');
-   return d?(digits.slice(0,-d)+'.'+digits.slice(-d)).replace(/0+$/,'').replace(/\.$/,''):digits
-  }
-  const result={SOL:decimal(sol,9)};
-  if(mint)result[mint]=decimal(total,decimals??0);
-  return {address:owner,balances:result,tokenAccounts}
- }
  // Share one Supabase read. An order invalidates any read started before submission.
  let reading=null,balanceRevision=0;
  async function readBalances(previous,session,revision,mint){
   if(previous)await previous.catch(()=>{});
   check(session===version&&unlocked(),'Wallet locked.');
   if(revision!==balanceRevision)return null;
-  let data;
-  try{data=await call(wallet,{action:'evaluate',mint})}
-  catch(e){
-   if(revision!==balanceRevision)return null;
-   if(e.message!=='WALLET_BALANCE_UNAVAILABLE'||session!==version||!unlocked())throw e;
-   try{data=await backupBalances(mint)}
-   catch{
-    if(revision!==balanceRevision)return null;
-    throw Error('Wallet refresh failed. Displayed balances may be outdated.')
-   }
-  }
+  const data=await call(wallet,{action:'evaluate',mint});
   if(revision!==balanceRevision)return null;
   const keys=mint?['SOL',mint]:['SOL'];
   check(unlocked()&&data.address===owner&&keys.every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
