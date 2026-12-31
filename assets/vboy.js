@@ -114,6 +114,7 @@ const broker=(()=>{
   if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
  }
  function init(){
+  $('coin').addEventListener('input',()=>{delete $('coin').selectedPool});
   $('buy').onclick=()=>buttonOrder(true);
   $('sell').onclick=()=>buttonOrder(false);
   asset=validMint(mint)&&mint!==market.assets[0].mint;
@@ -145,12 +146,18 @@ const broker=(()=>{
   const b=vboyWallet.balances;
   const token=signal.token;
   let route={venue,pool};
-  if(direct&&(token!==mint||!pool)){
+  const selected=$('coin').selectedPool;
+  if(direct&&selected?.mint===token){
+   route={venue:selected.venue,pool:selected.pool};
+  }else if(direct&&(token!==mint||!pool)){
    const {x}=await lookupPool(token);
    check(x,'No indexed Solana pool for this mint.');
    route={venue:x.relationships.dex.data.id,pool:x.attributes.address};
   }
-  if(direct)check($('coin').value.trim()===token,'Selected token changed.');
+  if(direct){
+   check($('coin').value.trim()===token&&$('coin').selectedPool===selected,'Selected token changed.');
+   if(/meteora|^dlmm$|^damm[-_]v2$/i.test(route.venue))route.meteora=true;
+  }
   if(!direct&&!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
    const info=data.data?.attributes;

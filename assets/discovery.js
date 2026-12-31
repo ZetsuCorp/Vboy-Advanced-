@@ -130,7 +130,11 @@
   const foot=node('span','d-foot');
   foot.append(node('span','',p.kind==='dlmm'?'DLMM':'DAMM v2'),node('span','',p.mint.slice(0,6)+'…'+p.mint.slice(-5)));
   row.append(head,grid,foot);
-  row.onclick=()=>{byId('coin').value=p.mint};
+  row.onclick=()=>{
+   const field=byId('coin');
+   field.value=p.mint;
+   field.selectedPool={mint:p.mint,venue:p.kind,pool:p.pool};
+  };
   return row
  }
  async function discover(){
