@@ -54,7 +54,7 @@ const vboyWallet=(()=>{
  }
  // Unlock/manual reads discover accounts. A confirmed order uses one snapshot.
  const tokenKeys=new Set();
- async function confirmedBalances(mint,slot){
+ async function confirmedBalances(mint,minimumSlot){
   const keys=[owner,...tokenKeys];
   const failure='Wallet refresh failed. Balances may be outdated.';
   check(mint&&keys.length>1&&keys.length<=100,failure);
@@ -62,12 +62,12 @@ const vboyWallet=(()=>{
    method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',
    signal:AbortSignal.timeout(6000),
    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getMultipleAccounts',
-    params:[keys,{encoding:'jsonParsed',commitment:'confirmed',minContextSlot:slot}]})
+    params:[keys,{encoding:'jsonParsed',commitment:'confirmed',minContextSlot:minimumSlot()}]})
   });
   check(response.ok,failure);
   const {result}=await response.json();
   const accounts=result?.value,sol=accounts?.[0]?.lamports;
-  check(result?.context?.slot>=slot&&Array.isArray(accounts)&&accounts.length===keys.length&&
+  check(Number.isSafeInteger(result?.context?.slot)&&result.context.slot>=minimumSlot()&&Array.isArray(accounts)&&accounts.length===keys.length&&
    Number.isSafeInteger(sol)&&sol>=0,failure);
   const tokenAccounts=Object.create(null);
   let total=0n,decimals;
@@ -88,25 +88,35 @@ const vboyWallet=(()=>{
  }
  // Share one balance read. An order invalidates any read started before submission.
  let reading=null,balanceRevision=0;
- async function readBalances(previous,session,revision,mint,slot){
+ async function readBalances(previous,session,revision,mint,minimumSlot){
   if(previous)await previous.catch(()=>{});
   check(session===version&&unlocked(),'Wallet locked.');
   if(revision!==balanceRevision)return null;
-  const data=slot?await confirmedBalances(mint,slot):await call(wallet,{action:'evaluate',mint});
+  let data;
+  if(minimumSlot){
+   try{data=await confirmedBalances(mint,minimumSlot)}
+   catch{
+    // Retry only a failed balance snapshot, never an order or a USD price lookup.
+    if(revision!==balanceRevision||session!==version||!unlocked())return null;
+    await new Promise(resolve=>setTimeout(resolve,1000));
+    if(revision!==balanceRevision||session!==version||!unlocked())return null;
+    data=await confirmedBalances(mint,minimumSlot)
+   }
+  }else data=await call(wallet,{action:'evaluate',mint});
   if(revision!==balanceRevision)return null;
   const keys=mint?['SOL',mint]:['SOL'];
   check(unlocked()&&data.address===owner&&keys.every(k=>typeof data.balances?.[k]==='string'&&/^\d+(\.\d+)?$/.test(data.balances[k])),'Wallet verification failed.');
-  if(!slot)tokenKeys.clear();
+  if(!minimumSlot)tokenKeys.clear();
   for(const key of Object.keys(data.tokenAccounts||{}))tokenKeys.add(key);
   balances=data.balances;
   displayBalance();
   return data
  }
- async function balance(account,slot){
-  if(slot)balanceRevision++;
+ async function balance(account,slot,minimumSlot=slot===undefined?null:()=>slot){
+  if(minimumSlot)balanceRevision++;
   if(!reading||reading.revision!==balanceRevision){
    const request={revision:balanceRevision};
-   request.promise=readBalances(reading?.promise,version,balanceRevision,asset,slot)
+   request.promise=readBalances(reading?.promise,version,balanceRevision,asset,minimumSlot)
     .finally(()=>{if(reading===request)reading=null});
    reading=request
   }
@@ -129,9 +139,9 @@ const vboyWallet=(()=>{
    await reload()
   }catch(e){if(current===version)message(e.message)}
  }
- async function reload(slot){
+ async function reload(slot,minimumSlot){
   const current=version;
-  await balance(undefined,slot);
+  await balance(undefined,slot,minimumSlot);
   const value=await window.VHouseMarketData.solPrice();
   check(current===version&&unlocked(),'Wallet locked.');
   check(Number.isFinite(value)&&value>0,'SOL price unavailable.');
