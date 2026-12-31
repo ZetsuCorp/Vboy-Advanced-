@@ -166,8 +166,20 @@ const broker=(()=>{
   if(!direct)params.roundCost=signal.allocation.roundCost;
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
+ // Use the same confirmed token amount displayed in the position panel.
+ function reflectMarker(order,buying,balance){
+  if(!order||order.marked||order.priorBalance==null)return;
+  const prior=order.priorBalance;
+  const decimals=Math.max(prior.split('.')[1]?.length||0,balance.split('.')[1]?.length||0);
+  const change=raw(balance,decimals)-raw(prior,decimals);
+  if(buying?change<=0n:change>=0n)return;
+  order.marked=true;
+  markChartFill(buying,order.mark,order.time)
+ }
  // Reports follow the wallet change.
  function reflectBalance(balance){
+  if(purchase&&!purchase.recorded)reflectMarker(purchase,true,balance);
+  if(sale)reflectMarker(sale,false,balance);
   if(/[1-9]/.test(balance)){
    if(!purchase||purchase.recorded)return;
    const {mark,lamports,sol,reason,signature,beforeRaw}=purchase;
@@ -219,9 +231,8 @@ const broker=(()=>{
    if(buying){
     purchase={...signal,direct,beforeRaw:response.beforeRaw,reason,signature,second:Math.floor(signal.time/1000)}
    }else{
-    sale={direct,reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
+    sale={direct,reason,vote,signature,priorBalance:signal.priorBalance,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
-   markChartFill(buying,signal.mark,signal.time);
    displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
   }catch(e){
