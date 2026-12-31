@@ -49,7 +49,6 @@ function ingest(data,stream=false){
  if(!data.length){lastSuccess=Date.now();feedNote='';drain();return}
  const seen=new Set(),now=feedNow(),cutoff=now-300000;
  const batch=(stream?data:data.map(normalize).reverse()).sort((a,b)=>a.time-b.time).filter(q=>!seen.has(q.key)&&seen.add(q.key));
- if(!stream&&!simulated)for(const q of batch)broker.tradeConfirmed?.(q.signature);
  const newest=batch.at(-1);
 
  lastSuccess=Date.now();feedNote='';
@@ -296,7 +295,6 @@ function streamChart(pair,decimals){
    arm();lastSuccess=Date.now();
    if(msg.method!=='logsNotification'||msg.params.subscription!==sub)return;
    const v=msg.params.result.value,key=v.signature;
-   if(!simulated&&!v.err)broker.tradeConfirmed?.(key);
    if(v.err||!key||waiting.has(key))return;
    if(Date.now()-rateAt>30000)updateRate();
    if(!program){
