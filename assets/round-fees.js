@@ -1,4 +1,4 @@
-// Dedicated reporting worker. Read-only transaction lookup.
+// Dedicated reporting worker. No wallet access, polling, or trading callbacks.
 'use strict';
 const amm='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA';
 const wrappedSOL='So11111111111111111111111111111111111111112';
@@ -41,60 +41,18 @@ function readFees(tx,{signature,owner,pool,side,rate,mint}){
  if(stack.length||!count||swap>BigInt(Number.MAX_SAFE_INTEGER-meta.fee))throw Error('Incomplete fees');
  return {network:meta.fee,swap:Number(swap),usd:(meta.fee+Number(swap))*rate/1e9}
 }
-// Count wallet-owned token accounts too. Moving SOL into wrapped SOL or
-// refundable account rent must not appear as a trading loss.
-function execution(tx,{signature,owner,mint,side}){
- const {meta,transaction}=tx;
- if(meta.err||transaction.signatures[0]!==signature||transaction.message.accountKeys[0]!==owner||
-    !Number.isSafeInteger(meta.fee)||meta.fee<0)throw Error('Unverified receipt');
- const accounts=new Set([0]);
- let decimals;
- function quantity(rows){
-  let raw=0n;
-  for(const b of rows){
-   if(b.owner!==owner)continue;
-   accounts.add(b.accountIndex);
-   if(b.mint!==mint)continue;
-   const token=b.uiTokenAmount;
-   if(!Number.isInteger(token.decimals)||(decimals!=null&&token.decimals!==decimals))throw Error('Token decimals mismatch');
-   decimals=token.decimals;
-   raw+=BigInt(token.amount)
-  }
-  return raw
- }
- const direction=side==='BUY'?1:-1;
- const tokens=(quantity(meta.postTokenBalances)-quantity(meta.preTokenBalances))*BigInt(direction);
- let delta=0n;
- for(const i of accounts){
-  const a=meta.preBalances[i],b=meta.postBalances[i];
-  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))throw Error('Invalid SOL balances');
-  delta+=BigInt(b)-BigInt(a)
- }
- const amount=-direction*(Number(delta)+meta.fee);
- if(tokens<=0n||!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(Number(delta)))throw Error('Unexpected trade amounts');
- return {network:meta.fee,delta:Number(delta),amount,raw:String(tokens),decimals}
-}
 self.onmessage=async({data})=>{
  const {signature}=data;
- let retryable=true,wait=0;
  try{
   const response=await fetch('https://solana-rpc.publicnode.com',{
    method:'POST',headers:{'Content-Type':'application/json'},priority:'low',signal:AbortSignal.timeout(12000),
    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTransaction',params:[signature,
     {commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:1}]})
   });
-  if(!response.ok){
-   const header=response.headers?.get('Retry-After');
-   if(header)wait=Math.max(0,Number(header)*1000||Date.parse(header)-Date.now()||0);
-   throw Error('RPC unavailable')
-  }
+  if(!response.ok)throw Error('RPC unavailable');
   const {result,error}=await response.json();
-  if(error||!result?.meta)throw Error('Waiting for transaction data');
-  retryable=false;
+  if(error||!result?.meta)throw Error('Transaction data missing');
   result.transaction.message.accountKeys.push(...(result.meta.loadedAddresses?.writable||[]),...(result.meta.loadedAddresses?.readonly||[]));
-  const receipt=execution(result,data);
-  let fees;
-  try{fees=readFees(result,data)}catch(e){receipt.reason=e.message}
-  self.postMessage({signature,...receipt,...fees})
- }catch(e){self.postMessage({signature,retryable,wait,reason:e.message})}
+  self.postMessage({signature,...readFees(result,data)})
+ }catch(e){self.postMessage({signature,unavailable:true,reason:e.message})}
 };

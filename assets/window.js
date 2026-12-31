@@ -227,7 +227,7 @@ function streamChart(pair,decimals){
   if(!simulated)q.marketCapUsd=reportedCap(source);
   ingest([q],true);
   // Let the existing controller act on this tick before the next paint.
-  if(active&&position&&watching()&&(!simulated||!broker.busy)){if(simulated)displayTurn();broker.render(true)}
+  if(active&&position&&watching()&&(!simulated||!broker.busy)){if(simulated)displayTurn();broker.render()}
   refresh()
  }
  function parallel(primary,url,relay=false){
@@ -280,7 +280,7 @@ function streamChart(pair,decimals){
    const previous=quote;
    ingest(data);
    // Background tabs can defer animation frames. Process only the newest recovered trade.
-   if(quote!==previous&&live()&&!simulated&&active&&position&&watching())broker.render(true);
+   if(quote!==previous&&live()&&!simulated&&active&&position&&watching())broker.render();
    refresh()
   }).catch(()=>{});
   let ordered;
@@ -556,121 +556,105 @@ const feeLedger=(()=>{
   if(item!==trades.get(data.signature))return;
   if(Number.isSafeInteger(data.network)&&data.network>=0)item.network=data.network;
   if(Number.isSafeInteger(data.swap)&&data.swap>=0)item.swap=data.swap;
-  if(Number.isSafeInteger(data.delta)&&item.rate>0){
-   if(item.standalone){
-    journal.push(item.standalone);
-    delete item.standalone
-   }
-   item.delta=data.delta;
-   item.raw=data.raw;
-   item.decimals=data.decimals;
-   item.amount=data.amount;
-   item.fill=data.amount*item.rate/1e9/(Number(data.raw)/10**data.decimals)
-  }
   if(item.network==null||item.swap==null||!(item.rate>0))return false;
   item.usd=(item.network+item.swap)*item.rate/1e9;
-  if(item.delta==null)return false;
   item.state='ready';item.reason='';
   return true
  }
- function readReceipt(item){
+ function fallback(item,reason){
   if(trades.get(item.signature)!==item)return;
-  item.reason="Retrieving confirmed transaction";
+  item.reason=reason;
   try{
    if(!worker){
-    worker=new Worker('assets/round-fees.js?v=receiptRetry1');
+    worker=new Worker('assets/round-fees.js?v=feeHistory2');
     worker.onmessage=({data})=>{
      const trade=trades.get(data.signature);
-     if(!trade)return;
-     if(!complete(trade,data))partial(trade,data.reason||'Fee details unavailable')
+     if(trade&&!complete(trade,data))partial(trade,trade.reason||data.reason)
     };
     worker.onerror=()=>{
-     for(const t of trades.values())if(t.state==='pending')partial(t,t.reason);
+     for(const t of trades.values())if(t.state==='pending'&&t.reason)partial(t,t.reason);
      worker.terminate();worker=null
     }
    }
    worker.postMessage(item)
-  }catch{partial(item,item.reason)}
+  }catch{partial(item,reason)}
  }
  async function send(item){
   item.state='pending';item.reason='';
-  if(item.delta==null)readReceipt(item);
   try{
    const data=await vboyWallet.tradeFees(item.signature,item.mint,item.side);
    if(trades.get(item.signature)!==item)return;
    if(data.signature===item.signature&&complete(item,data))return;
-   if(item.delta!=null)partial(item,'Fee details unavailable');
-  }catch(e){
-   if(item.delta!=null&&item.usd==null)partial(item,e.message||'Fee details unavailable')
-  }
- }
- function verifyStandalone(event,order){
-  if(trades.has(order.signature))return;
-  const entry=record(event,order.reason,{round:'',signature:order.signature,round_net:'',sale_net:'',fill_usd:''});
-  add(entry,order.sol);
-  trades.get(order.signature).standalone=entry
+   fallback(item,'Swap fee missing from history')
+  }catch(e){fallback(item,e.message||'Wallet history unavailable')}
  }
  function add(event,rate){
   if(!event.signature||trades.has(event.signature))return;
   const item={signature:event.signature,side:event.event,owner:vboyWallet.owner,pool,mint,rate};
   trades.set(item.signature,item);
-  if(event.round){
-   if(!rounds.has(event.round))rounds.set(event.round,{buys:[]});
-   const group=rounds.get(event.round);
-   if(item.side==='BUY')group.buys.push(item);
-   else group.SELL=item
-  }
+  if(!rounds.has(event.round))rounds.set(event.round,{});
+  rounds.get(event.round)[item.side]=item;
   item.state="pending";
   setTimeout(()=>{if(trades.get(item.signature)===item)send(item)},0)
  }
  function round(n){
-  const {buys=[],SELL}=rounds.get(n)||{};
-  const pair=[...buys,SELL];
-  const pending=pair.some(t=>t?.state==='pending');
-  const usd=pair.every(t=>t?.usd!=null)?pair.reduce((sum,t)=>sum+t.usd,0):null;
-  const label=usd!=null?'$'+usd.toFixed(5):pending?'Pending':'Incomplete';
-  if(!buys.length||pair.some(t=>t?.delta==null))return {usd,label,status:pending?'Pending':'Incomplete'};
-  const quantity=buys.reduce((sum,t)=>sum+BigInt(t.raw),0n);
-  if(quantity!==BigInt(SELL.raw)||buys.some(t=>t.decimals!==SELL.decimals))return {usd,label,status:'Quantity mismatch'};
-  // Signed wallet changes already include swap and network fees.
-  const net=pair.reduce((sum,t)=>sum+t.delta*t.rate,0)/1e9;
-  const entryPrice=buys.reduce((sum,t)=>sum+t.fill*Number(t.raw),0)/Number(quantity);
-  return {usd,label,net,lamports:pair.reduce((sum,t)=>sum+t.delta,0),gross:usd==null?null:net+usd,
-   move:(SELL.fill/entryPrice-1)*100}
+  const {BUY,SELL}=rounds.get(n)||{};
+  const pair=[BUY,SELL];
+  if(pair.some(t=>t?.state==='pending'))return {label:'Pending'};
+  if(pair.some(t=>t?.state!=='ready')){
+   const known=pair.filter(t=>t?.network!=null&&t.rate>0);
+   if(!known.length)return {label:'Unavailable'};
+   const subtotal=known.reduce((sum,t)=>sum+(t.usd??t.network*t.rate/1e9),0);
+   return {label:'$'+subtotal.toFixed(5)+' partial'}
+  }
+  const usd=BUY.usd+SELL.usd;
+  return {usd,label:'$'+usd.toFixed(5)}
  }
  function summary(){
-  if(!rows.length)return 'Closed round fees —';
-  let fees=0,verified=0,missing=0;
+  let fees=0,gross=0,pending=0,missing=0;
   rows.forEach((r,i)=>{
    const f=round(i+1);
-   if(f.net!=null)verified++;
-   if(f.usd==null)missing++;else fees+=f.usd
+   if(f.usd!=null){fees+=f.usd;gross+=r.net}
+   else if(f.label==='Pending')pending++;
+   else missing++
   });
-  return verified+'/'+rows.length+' rounds verified · Fees '+(missing?'incomplete':'$'+fees.toFixed(5))
+  if(!rows.length)return 'Closed round fees —';
+  if(missing||pending)return 'Fees · '+(rows.length-missing-pending)+'/'+rows.length+' rounds verified'+(pending?' · '+pending+' pending':'')+(missing?' · '+missing+' incomplete':'');
+  return 'Closed round fees $'+fees.toFixed(5)+' · Estimated net '+money(gross-fees)
  }
  function exportEvents(events){
-  let running=0,closed=0;
+  let running=0;
   return events.map(e=>{
-   const t=trades.get(e.signature),f=e.event==='SELL'&&e.round?round(e.round):null;
+   const t=trades.get(e.signature),f=e.event==='SELL'?round(e.round):null;
    if(e.signature)running=running==null||t?.usd==null?null:running+t.usd;
-   if(f)closed=closed==null||f.net==null?null:closed+f.net;
-   const balance=closed==null?'':startingAmount+closed;
    return {...e,fee_pct:'',fee_paid:t?.usd??'',fees_total:running??'',fee_status:t?.state??'',fee_detail:t?.reason??'',
     network_fee_lamports:t?.network??'',swap_fee_lamports:t?.swap??'',sol_usd_at_order:t?.rate??'',
-    execution_lamports:t?.amount??'',wallet_change_lamports:t?.delta??'',token_raw:t?.raw??'',token_decimals:t?.decimals??'',
-    fill_usd:t?.fill??'',units:t?.raw?Number(t.raw)/10**t.decimals:'',cash:'',open_pnl:'',balance,
-    cumulative_net:closed??'',goal_remaining:closed==null?'':Math.max(0,earningsGoal-closed),
-    round_net:f?.net??'',sale_net:f?.net??'',round_net_lamports:f?.lamports??'',round_gross_usd:f?.gross??'',
-    round_fees_usd:f?.usd??'',receipt_status:f?.status??(f?'Verified':''),
-    move_pct:f?f.move??'':e.move_pct,peak_net_usd:'',giveback_usd:''}
+    round_fees_usd:f?.usd??'',estimated_round_after_fees_usd:f?.usd!=null?e.round_net-f.usd:'',
+    estimated_closed_after_fees_usd:f&&running!=null?e.cumulative_net-running:''}
   })
  }
  function retry(){for(const t of trades.values())if(t.state==='unavailable'||t.state==='partial')send(t)}
- function showCoverage(net){
-  put('goalFees',summary());
-  put('goalDelta',net==null?'—':goalText(net))
+ function showCoverage(gross){
+  let total=0,known=0,pending=false,partial=false;
+  for(const t of trades.values()){
+   if(t.state==='pending')pending=true;
+   if(t.state!=='ready')partial=true;
+   if(t.network==null||!(t.rate>0))continue;
+   total+=t.usd??t.network*t.rate/1e9;
+   known++
+  }
+  if(trades.size&&!known){
+   put('goalFees',pending?'Fees pending':'Fees unavailable');
+   put('goalDelta','—');
+   return
+  }
+  const delta=Number((gross-total).toFixed(5));
+  put('goalFees','Fees $'+total.toFixed(5)+(partial?' partial':''));
+  const label=partial?'known fees':'fees';
+  put('goalDelta',delta===0?'Even with '+label:
+   (delta>0?'+$':'−$')+Math.abs(delta).toFixed(5)+(delta>0?' above ':' below ')+label)
  }
- return {reset,add,verifyStandalone,round,summary,exportEvents,retry,showCoverage,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
+ return {reset,add,round,summary,exportEvents,retry,showCoverage,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
 })();
 if(!simulated&&$('retryFees'))$('retryFees').onclick=feeLedger.retry;
 function record(event,reason,extra={}){
@@ -693,14 +677,13 @@ function record(event,reason,extra={}){
 }
 function observe(...args){journal.push(record(...args))}
 function reportStats(){
- let wins=0,losses=0,gain=0,loss=0,sw=0,incomplete=0;
- for(const r of rows){sw+=r.sw;if(r.net==null){incomplete++;continue}if(r.net>0){gain+=r.net;wins++}else if(r.net<0){loss+=r.net;losses++}}
- return {wins,losses,gain,loss,sw,incomplete,net:incomplete?null:gain+loss}
+ let wins=0,losses=0,gain=0,loss=0,sw=0;
+ for(const r of rows){sw+=r.sw;if(r.net>0){gain+=r.net;wins++}else if(r.net<0){loss+=r.net;losses++}}
+ return {wins,losses,gain,loss,sw,net:gain+loss}
 }
 function summaryLine(){
  const s=reportStats();
- if(s.incomplete)return (rows.length-s.incomplete)+' / '+rows.length+' verified · Closed —';
- return (simulated?'':'Net · ')+s.wins+(s.wins===1?' win ':' wins ')+money(s.gain)+' · '+s.losses+(s.losses===1?' loss ':' losses ')+money(s.loss)+' · Closed '+money(s.net)
+ return (simulated?'':'Gross · ')+s.wins+(s.wins===1?' win ':' wins ')+money(s.gain)+' · '+s.losses+(s.losses===1?' loss ':' losses ')+money(s.loss)+' · Closed '+money(s.net)
 }
 function snapshot(){
  const events=journal.slice(),stamp=new Date(Date.now()).toISOString();
@@ -727,26 +710,20 @@ function reportHTML(){
  const detail=events.filter(e=>e.event!=='Vote'&&(e.event!=='Hold'||e.reason.startsWith('5 min')));
  const closed=rows.map((r,i)=>{
   const end=detail.find(e=>e.round===i+1&&e.event==='SELL');
-  if(!simulated){
-   const f=feeLedger.round(i+1);
-   return [i+1,r.first===1?'BUY':'SOL',clock(end.wait_s),clock(r.t),end.round_swaps,r.sw,
-    f.move==null?'—':pct(f.move),f.gross==null?'—':money(f.gross),f.label,f.net==null?f.status:money(f.net),
-    end.balance===''?'—':'$'+end.balance.toFixed(4)]
-  }
-  return [i+1,r.first===1?'BUY':'SOL',clock(end.wait_s),clock(r.t),end.round_swaps,r.sw,pct(end.move_pct),money(end.peak_net_usd),money(end.giveback_usd),end.peak_to_sale_s.toFixed(2)+'s',money(r.net),'$'+end.balance.toFixed(4)]
+  return [i+1,r.first===1?'BUY':'SOL',clock(end.wait_s),clock(r.t),end.round_swaps,r.sw,pct(end.move_pct),money(end.peak_net_usd),money(end.giveback_usd),end.peak_to_sale_s.toFixed(2)+'s',money(r.net),'$'+end.balance.toFixed(4),...(simulated?[]:[feeLedger.round(i+1).label,end.round_fees_usd!==''?money(r.net-end.round_fees_usd):'—'])]
  });
  const mark=units?units*price-stake:0;
  return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Window report · '+esc(coin)+'</title>'+
  '<style>body{font:14px/1.45 system-ui;color:#211733;margin:4%;max-width:1100px;overflow-wrap:anywhere}h1,h2{margin-bottom:4px;color:#542a8d}button{float:right;background:#542a8d;color:white;border:0;border-radius:8px;padding:12px;cursor:pointer}table{border-collapse:collapse;font:12px/1.4 system-ui;font-variant-numeric:tabular-nums;width:100%}td,th{border-bottom:1px solid #e1dbea;text-align:right;padding:6px}th{color:#542a8d}tr{break-inside:avoid}h2{break-after:avoid}small{display:block}section{overflow:auto} @media print{button{display:none}body{margin:0;font-size:10pt}section{overflow:visible}table{font-size:8pt}td,th{padding:4px} @page{size:landscape;margin:12mm}}</style>'+
  '<button onclick="window.print()">Print / Save PDF</button><b>THE WINDOW GAME · VBOY ADVANCED · '+(simulated?'SIMULATION · FAKE SOL':'WALLET')+'</b><h1>'+esc(coin)+' · Window report</h1>'+
- '<small>'+esc(venue)+' · Solana · '+(simulated?'Simulator · estimated fills' :'VBoy wallet · confirmed wallet changes at order-time SOL/USD')+' · provider timestamps · '+stamp+'<br>Mint '+esc(mint)+'<br>Pool '+esc(pool)+'</small>'+
+ '<small>'+esc(venue)+' · Solana · '+(simulated?'Simulator · estimated fills' :'VBoy wallet · gross signal estimates · net deducts Solana and PumpSwap fees at order-time SOL/USD')+' · provider timestamps · '+stamp+'<br>Mint '+esc(mint)+'<br>Pool '+esc(pool)+'</small>'+
  '<h2>'+rows.length+' / '+roundLimit+' closed · '+clock(total)+' in play</h2>'+summaryLine()+
- (simulated?'<p>Starting balance $'+startingAmount.toFixed(4)+' · Current $'+(cap+mark).toFixed(4)+(simulated?' · Fees $'+fees.toFixed(4):' · '+feeLedger.summary())+' · '+s.sw+' switches in closed rounds · '+goalText(cap+mark-startingAmount)+'</p>':'<p>'+feeLedger.summary()+'</p>')+
- (position&&simulated?'<p>Round '+(rows.length+1)+' open · '+(dir===1?'BUY':'SOL')+' · '+switches+' switches · Realized '+money(realized)+' · Open '+money(mark)+'</p>':'')+
- '<section>'+table(['Round','Start','Wait','Ride','Swaps','Switches','Move',...(simulated?['Peak net','Giveback','Peak to sale','Net','Balance']:['Gross','Fees','Net','Balance'])],closed)+'</section>'+
+ '<p>Starting balance $'+startingAmount.toFixed(4)+' · Current $'+(cap+mark).toFixed(4)+(simulated?' · Fees $'+fees.toFixed(4):' · '+feeLedger.summary())+' · '+s.sw+' switches in closed rounds · '+goalText(cap+mark-startingAmount)+'</p>'+
+ (position?'<p>Round '+(rows.length+1)+' open · '+(dir===1?'BUY':'SOL')+' · '+switches+' switches · Realized '+money(realized)+' · Open '+money(mark)+'</p>':'')+
+ '<section>'+table(['Round','Start','Wait','Ride','Swaps','Switches','Move','Peak net','Giveback','Peak to sale',...(simulated?['Net','Balance']:['Gross','Gross balance','Fees','Est. net'])],closed)+'</section>'+
  voteTable(events,table)+
  '<h2>Trade decisions</h2><p>Swap times are UTC. Multiple swaps can share a clock tick. Ride starts at BUY. Peak net estimates the result at the highest observed price before exit fees. Giveback compares that peak with confirmed sale net. Peak to sale measures active time since the first observation of that high.</p>'+
- '<section>'+table(['Round','Swap time','Action','Reason','Buy / sell USD','Speed %/s','Up / down / flat','Count / size','Swap USD','Fill USD','Sale net',...(simulated?[]:['Trade SOL','Fees SOL'])],detail.map(e=>[e.round,e.swap_utc.slice(11,19),e.event,e.reason,e.sample_swaps?e.buy_volume_usd.toFixed(2)+' / '+e.sell_volume_usd.toFixed(2):'—',e.sample_swaps?e.velocity_pct_s.toFixed(3):'—',[e.up,e.down,e.flat].join(' / '),e.interval_count+' / '+e.interval_size,fmt(e.quote_usd),e.fill_usd?fmt(e.fill_usd):'—',e.sale_net===''?'—':money(e.sale_net),...(simulated?[]:[e.execution_lamports===''?'—':e.execution_lamports/1e9,e.swap_fee_lamports===''?'—':(e.network_fee_lamports+e.swap_fee_lamports)/1e9])]))+'</section>'
+ '<section>'+table(['Round','Swap time','Action','Reason','Buy / sell USD','Speed %/s','Up / down / flat','Count / size','Swap USD','Fill USD',simulated?'Sale net':'Sale gross'],detail.map(e=>[e.round,e.swap_utc.slice(11,19),e.event,e.reason,e.sample_swaps?e.buy_volume_usd.toFixed(2)+' / '+e.sell_volume_usd.toFixed(2):'—',e.sample_swaps?e.velocity_pct_s.toFixed(3):'—',[e.up,e.down,e.flat].join(' / '),e.interval_count+' / '+e.interval_size,fmt(e.quote_usd),e.fill_usd?fmt(e.fill_usd):'—',e.sale_net===''?'—':money(e.sale_net)]))+'</section>'
 }
 function exportReport(csv){
  const url=URL.createObjectURL(new Blob([csv?reportCSV():reportHTML()],{type:csv?'text/csv;charset=utf-8':'text/html;charset=utf-8'}));
@@ -840,14 +817,13 @@ function call(){return -1}
 function fmt(n){return n.toLocaleString('en-US',{useGrouping:false,maximumSignificantDigits:7,minimumSignificantDigits:5})}
 function feeRate(){return 0}
 // cap is free USD plus the cost basis (including the purchase fee) of any held coin.
-// Live chart marks are for the open position only. Closed results come from receipts.
+// Live round values use signal prices and exclude network fees.
 function buy(fill){
- if(!simulated&&units){stake+=fill.cost;paid=stake;units+=fill.qty;return}
  stake=fill.cost;paid=simulated?stake-fill.fee:stake;units=fill.qty;if(simulated)fees+=fill.fee;
 }
 function sell(fill){
- const net=simulated?fill.proceeds-stake:null;
- if(simulated){cap+=net;fees+=fill.fee}
+ const net=fill.proceeds-stake;
+ cap+=net;if(simulated)fees+=fill.fee;
  units=stake=paid=0;
  return net
 }
@@ -864,16 +840,7 @@ function enterRide(reason,vote=null){
  if(!simulated||!active||!position||units||!ready()||!freshTrade())return;
  broker.pressButton(true,reason,vote)
 }
-function recordStandalone(side,reason,signature,rate){
- if(!startedAt)startedAt=new Date().toISOString();
- observe(side,reason,{round:'',signature,round_net:'',sale_net:'',fill_usd:''});
- feeLedger.add(journal.at(-1),rate)
-}
 function confirmedBuy(reason,fill){
- if(!simulated&&!position){
-  if(!startedAt)startedAt=new Date().toISOString();
-  first=1;position=true;switches=realized=waiting=roundSwaps=0
- }
 
  const mark=price;price=fill.tradePrice;
  const before=fees,signal=evidence,dipLow=capturedWindow?.low??low,dipHigh=capturedWindow?.high??high;
@@ -882,14 +849,12 @@ function confirmedBuy(reason,fill){
  evidence=signal;
  observe('BUY',reason,{signature:fill.signature,fill_usd:price,fee_paid:simulated?fees-before:null,capture_low_usd:dipLow,capture_high_usd:dipHigh});
  if(!simulated)feeLedger.add(journal.at(-1),fill.solRate);
- evidence=null;decision=reason;setBlock();note=simulated?'BUY at $'+fmt(price)+' · RIDE':'BUY · RIDE';price=mark
+ evidence=null;decision=reason;setBlock();note='BUY at $'+fmt(price)+' · RIDE';price=mark
 }
 function stopGame(){
  broker.endRun();
  recovering=false;
- active=position=false;over=true;
- if(!simulated){note='Window complete · '+clock(total);return}
- note=(rows.length===roundLimit?'Window complete':'Balance exhausted')+' · '+rows.filter(r=>r.net>0).length+' profitable rounds · '+rows.reduce((a,r)=>a+r.sw,0)+' switches · '+clock(total)+' · '+money(cap-startingAmount)+' · '+goalText(cap-startingAmount)
+ active=position=false;over=true;note=(rows.length===roundLimit?'Window complete':'Balance exhausted')+' · '+rows.filter(r=>r.net>0).length+' profitable rounds · '+rows.reduce((a,r)=>a+r.sw,0)+' switches · '+clock(total)+' · '+money(cap-startingAmount)+' · '+goalText(cap-startingAmount)
 }
 // Only the paced tape is visible here. The provider queue contains later swaps.
 let high=0,low=0,capturing=false,riding=false,evidence=null;
@@ -947,20 +912,17 @@ function watch(data=chartData()){
  observe('Hold',(review?'5 min · ':'')+(auto?phase()+' · waiting':'Watcher off'));setBlock()
 }
 function confirmedSale(reason,vote,fill){
- const mark=price;if(simulated)price=fill.proceeds/units;high=Math.max(high,price);
+ const mark=price;price=fill.proceeds/units;high=Math.max(high,price);
  const move=(price-entry)/entry,beforeFee=fees,held=units;
  const peakNet=held*high*(1-feeRate())-stake;
- const sale=sell(fill),net=simulated?realized+sale:null;
- observe('SELL',simulated?reason+' · '+pct(move*100):reason,{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:simulated?price:'',fee_paid:simulated?fees-beforeFee:null});
+ const sale=sell(fill),net=realized+sale;
+ observe('SELL',reason+' · '+pct(move*100),{signature:fill.signature,...voteFields(vote),peak_net_usd:peakNet,giveback_usd:Math.max(0,peakNet-sale),peak_to_sale_s:elapsed-peakAt,round_net:net,sale_net:sale,fill_usd:price,fee_paid:simulated?fees-beforeFee:null});
  if(!simulated)feeLedger.add(journal.at(-1),fill.solRate);
- const number=rows.length+1;
- rows.push(simulated?{first,dir,sw:switches,t:elapsed,net}:
-  {first,dir,sw:switches,t:elapsed,get net(){return feeLedger.round(number).net}});position=false;riding=false;price=mark;updateCapture();
- if(rows.length===roundLimit){stopGame();return}
- const msg=!simulated?'Round '+rows.length+' · '+reason+' · Closed':'Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
+ rows.push({first,dir,sw:switches,t:elapsed,net});position=false;riding=false;price=mark;updateCapture();
+ if(rows.length===roundLimit||(!simulated&&cap<=0)){stopGame();return}
+ const msg='Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  if(!simulated&&active&&watching())startObservedRound();
- else if(simulated||active)begin();
- else{paused=false;dir=0;note=msg;return}
+ else begin();
  note=msg+' · Next '+(dir>0?'BUY':'wait in SOL')
 }
 function startObservedRound(){
@@ -1271,9 +1233,9 @@ function render(){
  const invalidAmount=!amountInput.disabled&&parseAmount(amountInput.value)===null;
  $('report').disabled=$('csv').disabled=!journal.length;
  put('closedStats',journal.length?summaryLine():'Reports are available after Play. Export before resetting or refreshing.');
- const ok=ready(),n=rows.length,d=position?dir:pick||(ok?call():0),ref=dir<0?high:entry,p=position?dir*(price-ref)/ref:0,f=units?units*price-stake:0,e=simulated?cap+f-startingAmount:reportStats().net;
+ const ok=ready(),n=rows.length,d=position?dir:pick||(ok?call():0),ref=dir<0?high:entry,p=position?dir*(price-ref)/ref:0,f=units?units*price-stake:0,e=cap+f-startingAmount;
  put('status',live()?(simulated?'● Live prices · Fake SOL':'● Solana · wallet'):!mint?'Solana':pool?'Solana · Waiting':'Solana · Mint lookup','tag '+(live()?'g':'y'));
- put('balance',invalidAmount||e==null?'—':'$'+(simulated?cap+f:startingAmount+e).toFixed(4));if(simulated||!$('goalFees'))put('goalDelta',goalText(e));else feeLedger.showCoverage(e);put('earned',e==null?'—':money(e),'big '+col(e));put('rounds',n+' / '+(invalidRounds?'—':roundLimit));put('wins',rows.filter(r=>r.net>0).length+' profitable');put('total',clock(total));
+ put('balance',invalidAmount?'—':'$'+(cap+f).toFixed(4));if(simulated||!$('goalFees'))put('goalDelta',goalText(e));else feeLedger.showCoverage(e);put('earned',money(e),'big '+col(e));put('rounds',n+' / '+(invalidRounds?'—':roundLimit));put('wins',rows.filter(r=>r.net>0).length+' profitable');put('total',clock(total));
  put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');const move=goalMove();
  put('change',move===null?'—':pct(move),'big '+col(move));
  put('stamp',quote?'Latest swap · '+new Date(quote.time).toLocaleTimeString('en-US',{timeZone:zone})+' ET':'Waiting for a timestamped trade');
@@ -1294,9 +1256,8 @@ function render(){
  put('stake',units?fmt(units)+' '+coin:'0 '+coin);
 
  put('goalLabel',dir<0&&position?'Dip from high':'Price change from entry');
- const banked=simulated?cap-startingAmount:e;
- put('banked',banked==null?'—':money(banked),col(banked));put('float',money(f),col(f));put('realized',money(realized),col(realized));
- let net=over&&rows.length?rows.at(-1).net:simulated?realized+f:null;put('net',net==null?'—':money(net),col(net));
+ put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
+ let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
  $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());
  put('play',active||recovering?'Ⅱ Pause':paused?'▶ Resume':'▶ Play');
  put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · '+(simulated?'Fake SOL':'Wallet')+' · '+broker.mode()+'.');
@@ -1315,12 +1276,12 @@ function render(){
  put('switches',switches+' switches this round');
  // Keep the progress grid bounded even for very long sessions.
  const firstSlot=Math.max(0,Math.min(n-10,roundLimit-20));
- $('slots').innerHTML=Array.from({length:Math.min(20,roundLimit)},(_,offset)=>{const i=firstSlot+offset;let r=rows[i];return '<div class="tile '+(r?col(r.net):i===n?'v':'')+'">'+(r&&!simulated?(i+1)+' '+ (r.net==null?'…':r.net>0?'✓':'×')+'<small>'+feeLedger.round(i+1).label+'</small>':r?r.net>0?'✓':'×':i+1)+'</div>'}).join('');
+ $('slots').innerHTML=Array.from({length:Math.min(20,roundLimit)},(_,offset)=>{const i=firstSlot+offset;let r=rows[i];return '<div class="tile '+(r?col(r.net):i===n?'v':'')+'">'+(r&&!simulated?(i+1)+' '+(r.net>0?'✓':'×')+'<small>'+feeLedger.round(i+1).label+'</small>':r?r.net>0?'✓':'×':i+1)+'</div>'}).join('');
  put('complete',n+' / '+roundLimit+' complete');put('fast',rows.filter(r=>r.t<=300).length+' rides within five minutes');
  $('earnbar').style.width=Math.min(100,Math.max(0,e/earningsGoal*100))+'%';put('fees',simulated?'Fees $'+fees.toFixed(4):feeLedger.summary());
  if(!simulated&&$('retryFees'))$('retryFees').hidden=!feeLedger.missing();
  put('note',over||recovering?note:!ok||active&&!position?feedStatus():!active&&!position&&!pick?'Ready. Press Play to start the watcher or choose your opening move.':note);
- $('hist').innerHTML=rows.slice().reverse().map((r,i)=>{const fee=simulated?null:feeLedger.round(n-i);return '<tr><td>'+(n-i)+'</td><td>'+(r.first<0?'SOL':side(r.first))+'</td><td>'+'SELL'+'</td><td>'+r.sw+'</td><td>'+clock(r.t)+'</td><td class="'+col(r.net)+'">'+(fee?fee.gross==null?'—':money(fee.gross):money(r.net))+'</td>'+(fee?'<td>'+fee.label+'</td><td>'+(fee.net!=null?money(fee.net):fee.status)+'</td>':'')+'</tr>'}).join('')||'<tr><td colspan="'+(simulated?6:8)+'">No completed rounds yet</td></tr>';
+ $('hist').innerHTML=rows.slice().reverse().map((r,i)=>{const fee=simulated?null:feeLedger.round(n-i);return '<tr><td>'+(n-i)+'</td><td>'+(r.first<0?'SOL':side(r.first))+'</td><td>'+'SELL'+'</td><td>'+r.sw+'</td><td>'+clock(r.t)+'</td><td class="'+col(r.net)+'">'+money(r.net)+'</td>'+(fee?'<td>'+fee.label+'</td><td>'+(fee.usd!=null?money(r.net-fee.usd):'—')+'</td>':'')+'</tr>'}).join('')||'<tr><td colspan="'+(simulated?6:8)+'">No completed rounds yet</td></tr>';
  broker.render();graph('chart',series,false);graph('day',price?[...daily,price]:daily,true)
 }
 let wall=Date.now();
