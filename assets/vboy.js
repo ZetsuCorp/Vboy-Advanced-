@@ -210,11 +210,11 @@ const broker=(()=>{
    displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
   }catch(e){
-   if(!direct&&!buying&&!e.uncertain&&e.message==='VBA_FEE_WAIT'){
+   if(!direct&&!buying&&!e.uncertain){
     // Keep the current quote consumed, but let the next market update retry the same signal.
     previousGoal=undefined;
     failedQuote=lastGoalTrade;
-    message('RIDE · Waiting for gains to cover BUY + SELL fees.');
+    message(e.message==='VBA_FEE_WAIT'?'RIDE · Waiting for gains to cover BUY + SELL fees.':e.message);
     return
    }
    if(decision)failedQuote=quote?.id;
