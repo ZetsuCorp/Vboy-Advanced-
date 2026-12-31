@@ -5,6 +5,24 @@
  const key=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
  const byId=id=>document.getElementById(id);
  const button=byId('discover'),status=byId('d-status'),lists=[byId('d-small'),byId('d-large')];
+ const tabs=[byId('d-tab-small'),byId('d-tab-large')];
+ function selectTab(index){
+  tabs.forEach((tab,i)=>{
+   tab.setAttribute('aria-selected',String(i===index));
+   tab.tabIndex=i===index?0:-1;
+   lists[i].hidden=i!==index
+  });
+  byId('d-scroll').scrollTop=0
+ }
+ tabs.forEach((tab,i)=>{
+  tab.onclick=()=>selectTab(i);
+  tab.onkeydown=e=>{
+   if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+   e.preventDefault();
+   const next=e.key==='Home'?0:e.key==='End'?1:1-i;
+   selectTab(next);tabs[next].focus()
+  }
+ });
  const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1,roundingMode:'trunc'});
  const dollars=n=>n==null?'—':'$'+compact.format(n);
  const number=n=>n==null||n===''||!Number.isFinite(+n)?null:+n;
@@ -88,7 +106,7 @@
    });
    p.score=Math.round(depth(p,size)*points.reduce((n,v,i)=>n+weights[i]*v,0))
   }
-  return data.sort((a,b)=>(b.score??-1)-(a.score??-1)||b.volume-a.volume)
+  return data.sort((a,b)=>(a.fee??Infinity)-(b.fee??Infinity)||(b.score??-1)-(a.score??-1)||b.volume-a.volume)
  }
  function node(tag,cls,text){
   const el=document.createElement(tag);el.className=cls;
@@ -102,7 +120,7 @@
    const img=node('img','');img.alt='';img.referrerPolicy='no-referrer';
    img.onerror=()=>{icon.textContent=p.symbol.slice(0,1)};img.src=p.logo;icon.replaceChildren(img)
   }
-  head.append(node('small','',p.score==null?'—':'#'+(index+1)),icon,node('b','d-symbol',p.symbol),
+  head.append(node('small','',p.fee==null?'—':'#'+(index+1)),icon,node('b','d-symbol',p.symbol),
    node('b','d-score',p.score==null?'Unranked':'Score '+p.score));
   const grid=node('span','d-metrics');
   for(const [label,value] of [['Market cap',dollars(p.cap)],[p.average?'Fee · 30m avg':'Swap fee',percent(p.fee)],['Liquidity',dollars(p.liquidity)],

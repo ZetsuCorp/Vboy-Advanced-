@@ -59,7 +59,7 @@
 #slots small{font-size:11px;color:inherit}
 @media(max-width:850px){#slots{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:435px){#slots{grid-template-columns:repeat(4,minmax(0,1fr))}}
-</style><link rel="stylesheet" href="assets/discovery.css?v=1"></head><body><main>
+</style><link rel="stylesheet" href="assets/discovery.css?v=3"></head><body><main>
 <header><div><h1><span class="v">↗↘</span> VBoy Advanced</h1><small>ZETSU R&amp;D &nbsp; / &nbsp; THE WINDOW GAME &nbsp; · &nbsp; <a id="practice" target="_blank" rel="noopener" href="window-game/">Round simulator ↗</a></small></div><span class="tag y" id="status">Solana</span></header>
 <section id="wallet" class="card">
 <div class="row walletTop" id="walletTop"><b class="cap">VBoy wallet</b><span id="funds" class="v"></span><form id="unlock" class="row"><input id="pin" type="password" maxlength="5" aria-label="VBoy PIN" placeholder="PIN" autocomplete="off" required><button id="unlockBtn">Unlock</button></form>
@@ -132,14 +132,18 @@
 <aside id="discovery" class="card" aria-label="Market discovery">
  <div class="d-top"><div><span class="cap">Meteora · SOL</span><h2>Discovery</h2></div><button type="button" id="discover">Discover</button></div>
  <div id="d-status" role="status">Discover active SOL pairs on DLMM and DAMM v2.</div>
+ <div class="d-tabs" role="tablist" aria-label="Market cap">
+  <button type="button" role="tab" id="d-tab-small" aria-selected="true" aria-controls="d-small">New &amp; Volatile<small>Under $1M</small></button>
+  <button type="button" role="tab" id="d-tab-large" aria-selected="false" aria-controls="d-large" tabindex="-1">Established Markets<small>$1M+</small></button>
+ </div>
  <div id="d-scroll">
-  <section><div class="d-title"><h3>🔥 New &amp; Volatile</h3><small>Under $1M</small></div><div id="d-small"></div></section>
-  <section><div class="d-title"><h3>💎 Established Markets</h3><small>$1M+</small></div><div id="d-large"></div></section>
+  <div id="d-small" role="tabpanel" aria-labelledby="d-tab-small"></div>
+  <div id="d-large" role="tabpanel" aria-labelledby="d-tab-large" hidden></div>
  </div>
  <div class="d-note">Select a card to fill the search bar. Load may choose a different pool.</div>
- <div class="d-note">Harvest score ranks this scan by volatility, trades per minute, fees and liquidity relative to trade size. Volatility uses 5-minute returns over 30 minutes.</div>
+ <div class="d-note">Lowest fees first. Harvest score reflects volatility, trades per minute, fees and liquidity relative to trade size. Volatility uses 5-minute returns over 30 minutes.</div>
 </aside>
-<script defer src="assets/discovery.js?v=2"></script>
+<script defer src="assets/discovery.js?v=3"></script>
 <script src="assets/vhouse-public-config.js"></script>
 <script src="assets/vhouse-auth.js"></script>
 <script src="assets/vhouse-market-data.js?v=sol1"></script>
