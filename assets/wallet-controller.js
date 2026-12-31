@@ -22,14 +22,11 @@ const vboyWallet=(()=>{
    check(unlocked(),'Unlock VBoy to continue.');
    options.headers={'x-vboy-unlock':token}
   }
-  let answer;
-  try{answer=await auth.getClient().functions.invoke(name,options)}
-  catch(e){if(body.goal)e.uncertain=true;throw e}
+  const answer=await auth.getClient().functions.invoke(name,options);
   const {data,error}=answer;
   check(current===version, "Wallet locked.");
   if(error){let detail;try{detail=await error.context?.json()}catch{}
    const failure=Error(detail?.error||error.message);
-   if(body.goal&&detail?.submitted!==false)failure.uncertain=true;
    throw failure}
   check(data&&!data.error,data?.error||'No response from VBoy.');return data
  }

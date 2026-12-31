@@ -6,7 +6,6 @@ const broker=(()=>{
  let asset,purchase,sale;
  const buys=[];
  let solEntry=false;
- let busy=false;
  const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
  function entered(){
   const v=$('solAmount').value;
@@ -27,7 +26,7 @@ const broker=(()=>{
  }
  function fromUSD(){solEntry=false;syncInputs()}
  function clearAllocation(){
-  buys.length=0;purchase=sale=previousGoal=undefined;lastGoalTrade=failedQuote=null;endRun();solEntry=false;$('solAmount').value=''
+  buys.length=0;purchase=sale=undefined;endRun();solEntry=false;$('solAmount').value=''
  }
  let run=null;
  function endRun(){run=null}
@@ -48,8 +47,6 @@ const broker=(()=>{
  function pause(){
   active=recovering=false;paused=!!position;
  }
- let failedQuote=null;
- let lastGoalTrade=null,previousGoal;
  function liveBalance(){
   return unlocked()&&asset?vboyWallet.balances?.[mint]:undefined
  }
@@ -58,35 +55,12 @@ const broker=(()=>{
  }
  function runGoal(){
   const rawHeld=sellTurn();
-  // One continuous Watcher signal is one action, including while the chart redraws.
-  let goal;
-  runWatcherGoal(rawHeld,purchase?.second,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
-   if(busy||buying===rawHeld||lastGoalTrade===quote.id)return;
-   if(!buying&&!purchase?.roundCost){
-    if(!purchase||!uint(purchase.beforeRaw)){
-     message('RIDE · BUY cost unavailable for automatic SELL.');
-     return
-    }
-    // Read the existing fee record by signature. Pool fees are reflected in
-    // tokens received and previewed SOL proceeds, even on a partial report.
-    const entries=feeLedger.exportEvents(buys.map(b=>({event:'BUY',signature:b.signature})));
-    if(!entries.length||entries.some(e=>!Number.isSafeInteger(e.network_fee_lamports)||e.network_fee_lamports<=0)){
-     message('RIDE · Waiting for BUY network fee.');
-     return
-    }
-    const fee=entries.reduce((n,e)=>n+e.network_fee_lamports,0);
-    const cost=buys.reduce((n,b)=>n+b.lamports,0n);
-    purchase.roundCost={buyLamports:String(cost),buyFeeLamports:String(fee),beforeRaw:buys[0].beforeRaw}
-   }
-   goal=buying;
-   if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
-  },purchase?.mark);
-  if(quote.id!==lastGoalTrade||goal!==undefined)previousGoal=goal
+  runWatcherGoal(rawHeld,purchase?.second??-Infinity,run,false,false,null,dispatchGoal,purchase?.mark)
  }
- function controls(){
+ function controls(marketUpdate){
   const ok=unlocked()&&vboyWallet.balances;
   const balance=liveBalance();
-  const blocked=!ok||!asset||busy;
+  const blocked=!ok||!asset;
   if(active||recovering)$('play').disabled=false;
   else if(blocked)$('play').disabled=true;
   const size=entered();
@@ -96,7 +70,7 @@ const broker=(()=>{
   if(balance!==undefined){
    reflectBalance(balance);
    displayTurn();
-   if(!busy&&quote&&failedQuote!==quote.id)runGoal()
+   if(marketUpdate&&quote)runGoal()
   }else{
    const panel=$('activeTurn');
    panel.dataset.side='';
@@ -105,14 +79,10 @@ const broker=(()=>{
   }
   $('reset').disabled=!!units;
   $('coin').disabled=!!units;
-  $('solAmount').disabled=amountInput.disabled||!vboyWallet.rate;
+  $('solAmount').disabled=amountInput.disabled;
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',ok?vboyWallet.balances.SOL+' SOL':'—');
   put('nextSol',units?'After sale':over?'Complete':size>0n?toSOL(size):'—');
-  if(!units&&!active&&!recovering&&(!vboyWallet.rate||size<=0n||!ok||size>raw(vboyWallet.balances.SOL,9))){
-   $('play').disabled=true;
-  }
-  if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
  }
  function init(){
   $('buy').onclick=()=>buttonOrder(true);
@@ -141,8 +111,7 @@ const broker=(()=>{
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
  async function sendOrder(buying,direct,signal){
-  const {sol,lamports,session}=signal;
-  check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
+  const {lamports,session}=signal;
   const b=vboyWallet.balances;
   if(!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
@@ -162,8 +131,6 @@ const broker=(()=>{
   }
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
   const quantity=raw(liveBalance(),mintDecimals);
-  check(quantity>0n,'No tokens available to sell.');
-  if(!direct)params.roundCost=signal.allocation.roundCost;
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
  // Use the same confirmed token amount displayed in the position panel.
@@ -201,18 +168,15 @@ const broker=(()=>{
  }
  function dispatchGoal(buying,reason,vote){
   if(!active||!watching()||!run||rows.length>=run.limit)return;
-  if(lastGoalTrade===quote.id)return;
-  lastGoalTrade=quote.id;
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
-  if(busy||!asset||!unlocked()||!vboyWallet.balances)return;
+  if(!asset||!unlocked()||!vboyWallet.balances)return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  const signal={buying,priorBalance:liveBalance(),allocation:buying?undefined:purchase,session:vboyWallet.session,
+  const signal={buying,priorBalance:liveBalance(),session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
-  busy=true;
   try{
    displayTurn();
    const response=await sendOrder(buying,direct,signal);
@@ -236,16 +200,8 @@ const broker=(()=>{
    displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
   }catch(e){
-   if(!direct&&!buying&&!e.uncertain){
-    // Keep the current quote consumed, but let the next market update retry the same signal.
-    previousGoal=undefined;
-    failedQuote=lastGoalTrade;
-    message(e.message==='VBA_FEE_WAIT'?'RIDE · Waiting for gains to cover BUY + SELL fees.':e.message);
-    return
-   }
-   if(decision)failedQuote=quote?.id;
    message(e.message)
-  }finally{busy=false;render()}
+  }finally{render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy},get sellTurn(){return sellTurn()}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get sellTurn(){return sellTurn()}}
 })();

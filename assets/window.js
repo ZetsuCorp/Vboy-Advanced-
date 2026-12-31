@@ -227,7 +227,7 @@ function streamChart(pair,decimals){
   if(!simulated)q.marketCapUsd=reportedCap(source);
   ingest([q],true);
   // Let the existing controller act on this tick before the next paint.
-  if(active&&position&&watching()&&(!simulated||!broker.busy)){if(simulated)displayTurn();broker.render()}
+  if(active&&position&&watching()&&(!simulated||!broker.busy)){if(simulated)displayTurn();broker.render(true)}
   refresh()
  }
  function parallel(primary,url,relay=false){
@@ -280,7 +280,7 @@ function streamChart(pair,decimals){
    const previous=quote;
    ingest(data);
    // Background tabs can defer animation frames. Process only the newest recovered trade.
-   if(quote!==previous&&live()&&!simulated&&active&&position&&watching())broker.render();
+   if(quote!==previous&&live()&&!simulated&&active&&position&&watching())broker.render(true);
    refresh()
   }).catch(()=>{});
   let ordered;
@@ -543,12 +543,9 @@ let rideTrades=0,capturedWindow=null;
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
 // Live reporting is separate from the signal-price ledger used by the Watcher.
 const feeLedger=(()=>{
- let worker,nextRetry=0;
- const retries=new Map();
+ let worker;
  const trades=new Map(),rounds=new Map();
  function reset(){
-  for(const timer of retries.values())clearTimeout(timer);
-  retries.clear();nextRetry=0;
   worker?.terminate();worker=null;trades.clear();rounds.clear()
  }
  function partial(item,reason){
@@ -576,19 +573,6 @@ const feeLedger=(()=>{
   item.state='ready';item.reason='';
   return true
  }
- // Retry only the read, never the wallet order. Space out recovery after an RPC outage.
- function retryReceipt(item,wait=0){
-  if(trades.get(item.signature)!==item||retries.has(item)||item.delta!=null)return;
-  item.state='pending';item.reason='Retrieving confirmed transaction';
-  item.delay=Math.min(60000,(item.delay||500)*2);
-  const now=Date.now();
-  const at=Math.max(nextRetry,now+item.delay,now+wait);
-  nextRetry=at+1000;
-  retries.set(item,setTimeout(()=>{
-   retries.delete(item);
-   if(item.delta==null)readReceipt(item)
-  },at-now))
- }
  function readReceipt(item){
   if(trades.get(item.signature)!==item)return;
   item.reason="Retrieving confirmed transaction";
@@ -598,16 +582,15 @@ const feeLedger=(()=>{
     worker.onmessage=({data})=>{
      const trade=trades.get(data.signature);
      if(!trade)return;
-     if(data.retryable){retryReceipt(trade,data.wait);return}
      if(!complete(trade,data))partial(trade,data.reason||'Fee details unavailable')
     };
     worker.onerror=()=>{
-     for(const t of trades.values())if(t.state==='pending')retryReceipt(t);
+     for(const t of trades.values())if(t.state==='pending')partial(t,t.reason);
      worker.terminate();worker=null
     }
    }
    worker.postMessage(item)
-  }catch{retryReceipt(item)}
+  }catch{partial(item,item.reason)}
  }
  async function send(item){
   item.state='pending';item.reason='';
@@ -973,7 +956,7 @@ function confirmedSale(reason,vote,fill){
  const number=rows.length+1;
  rows.push(simulated?{first,dir,sw:switches,t:elapsed,net}:
   {first,dir,sw:switches,t:elapsed,get net(){return feeLedger.round(number).net}});position=false;riding=false;price=mark;updateCapture();
- if(rows.length===roundLimit||(!simulated&&startingAmount+(reportStats().net??0)<=0)){stopGame();return}
+ if(rows.length===roundLimit){stopGame();return}
  const msg=!simulated?'Round '+rows.length+' · '+reason+' · Closed':'Round '+rows.length+' · '+reason+' · sold at '+pct(move*100)+' in '+clock(elapsed)+' · '+money(net);
  if(!simulated&&active&&watching())startObservedRound();
  else if(simulated||active)begin();
