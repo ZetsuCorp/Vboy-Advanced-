@@ -41,6 +41,39 @@ function readFees(tx,{signature,owner,pool,side,rate,mint}){
  if(stack.length||!count||swap>BigInt(Number.MAX_SAFE_INTEGER-meta.fee))throw Error('Incomplete fees');
  return {network:meta.fee,swap:Number(swap),usd:(meta.fee+Number(swap))*rate/1e9}
 }
+// Count wallet-owned token accounts too. Moving SOL into wrapped SOL or
+// refundable account rent must not appear as a trading loss.
+function execution(tx,{signature,owner,mint,side}){
+ const {meta,transaction}=tx;
+ if(meta.err||transaction.signatures[0]!==signature||transaction.message.accountKeys[0]!==owner||
+    !Number.isSafeInteger(meta.fee)||meta.fee<0)throw Error('Unverified receipt');
+ const accounts=new Set([0]);
+ let decimals;
+ function quantity(rows){
+  let raw=0n;
+  for(const b of rows){
+   if(b.owner!==owner)continue;
+   accounts.add(b.accountIndex);
+   if(b.mint!==mint)continue;
+   const token=b.uiTokenAmount;
+   if(!Number.isInteger(token.decimals)||(decimals!=null&&token.decimals!==decimals))throw Error('Token decimals mismatch');
+   decimals=token.decimals;
+   raw+=BigInt(token.amount)
+  }
+  return raw
+ }
+ const direction=side==='BUY'?1:-1;
+ const tokens=(quantity(meta.postTokenBalances)-quantity(meta.preTokenBalances))*BigInt(direction);
+ let delta=0n;
+ for(const i of accounts){
+  const a=meta.preBalances[i],b=meta.postBalances[i];
+  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))throw Error('Invalid SOL balances');
+  delta+=BigInt(b)-BigInt(a)
+ }
+ const amount=-direction*(Number(delta)+meta.fee);
+ if(tokens<=0n||!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(Number(delta)))throw Error('Unexpected trade amounts');
+ return {network:meta.fee,delta:Number(delta),amount,raw:String(tokens),decimals}
+}
 self.onmessage=async({data})=>{
  const {signature}=data;
  try{
@@ -53,6 +86,9 @@ self.onmessage=async({data})=>{
   const {result,error}=await response.json();
   if(error||!result?.meta)throw Error('Transaction data missing');
   result.transaction.message.accountKeys.push(...(result.meta.loadedAddresses?.writable||[]),...(result.meta.loadedAddresses?.readonly||[]));
-  self.postMessage({signature,...readFees(result,data)})
+  const receipt=execution(result,data);
+  let fees;
+  try{fees=readFees(result,data)}catch(e){receipt.reason=e.message}
+  self.postMessage({signature,...receipt,...fees})
  }catch(e){self.postMessage({signature,unavailable:true,reason:e.message})}
 };

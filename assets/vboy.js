@@ -178,7 +178,7 @@ const broker=(()=>{
    const exit=sale;
    purchase=sale=undefined;
    if(units){
-    confirmedSale(exit.reason,exit.vote,{signature:exit.signature,proceeds:units*exit.mark,solRate:exit.sol})
+    confirmedSale(exit.reason,exit.vote,{signature:exit.signature,solRate:exit.sol})
    }
   }
  }
