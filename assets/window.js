@@ -46,12 +46,11 @@ function partialHistory(){
  return segments.filter(s=>s.last>now-300000&&s.first<=now).length>1
 }
 function ingest(data,stream=false){
- if(!data.length){lastSuccess=Date.now();feedNote='';drain();return}
+ if(!data.length){drain();return}
  const seen=new Set(),now=feedNow(),cutoff=now-300000;
  const batch=(stream?data:data.map(normalize).reverse()).sort((a,b)=>a.time-b.time).filter(q=>!seen.has(q.key)&&seen.add(q.key));
  const newest=batch.at(-1);
 
- lastSuccess=Date.now();feedNote='';
  if(!tail||newest.time>=tail.time)tail=newest;
  // Preserve the latest 25 trades and chart history even on a thin market. Older swaps
  // never enter the rolling activity counts or trigger historical orders.
@@ -91,11 +90,15 @@ function ingest(data,stream=false){
  for(const part of segments)for(const key of part.ids)if(!retained.has(key))part.ids.delete(key);
  segments=segments.filter(part=>part.ids.size)
 }
+const tradeTimeout=20000;
+let onMarketTrade=null;
 function drain(){
  const now=feedNow();
  while(queue.length&&queue[0].time<=now){
   const q=queue.shift();
   q.id=++seq;
+  // Only an actual, current swap can renew the market feed.
+  if(now-q.time<tradeTimeout&&onMarketTrade)onMarketTrade(q.time);
   if(!simulated&&displayMarketCap(q.marketCapUsd))capQuoteId=q.id;
   if(quote)accept(q);
   else {quote=q;price=q.p;series=[price];tape.push(q)}
@@ -232,19 +235,17 @@ function streamChart(pair,decimals){
   const fast=new WebSocket(url);
   extras.add(fast);
   let sub,timer;
-  const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>fast.close(),25000)};
-  arm();
+  timer=setTimeout(()=>fast.close(),25000);
   fast.onopen=()=>{
    if(relay)return;
    fast.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',params:[{mentions:[pool]},{commitment:'processed'}]}));
-   fast.send(JSON.stringify({jsonrpc:'2.0',id:2,method:'slotSubscribe',params:[]}))
   };
   fast.onmessage=({data})=>{
    if(stopped||primary!==socket||!extras.has(fast))return;
    const msg=JSON.parse(data);
    if(msg.error){fast.close();return}
-   arm();
    if(msg.id===1)sub=msg.result;
+   if(relay||sub!==undefined)clearTimeout(timer);
    if(!relay&&(msg.method!=='logsNotification'||sub===undefined||msg.params.subscription!==sub))return;
    const result=relay?msg:msg.params.result;
    const v=result.value,slot=result.context?.slot;
@@ -276,23 +277,40 @@ function streamChart(pair,decimals){
   });
   const history=()=>fetchSwaps(pool).then(data=>{
    if(ws!==socket||stopped||ws.readyState!==WebSocket.OPEN)return;
-   ingest(data);refresh()
+   const previous=quote;
+   ingest(data);
+   // Background tabs can defer animation frames. Process only the newest recovered trade.
+   if(quote!==previous&&live()&&!simulated&&active&&position&&watching())broker.render();
+   refresh()
   }).catch(()=>{});
   let ordered;
   let sub,heartbeat;
-  const arm=()=>{clearTimeout(heartbeat);heartbeat=setTimeout(()=>ws.close(),20000)};
-  arm();
+  function recover(){
+   if(stopped||socket!==ws)return;
+   clearTimeout(heartbeat);
+   socket=null;onMarketTrade=null;lastSuccess=0;
+   feedNote='Reconnecting market feed…';
+   for(const fast of extras)fast.close();
+   extras.clear();
+   ws.close();
+   setTimeout(()=>{if(!socket&&!stopped)connect()},retry);
+   retry=Math.min(30000,retry*2)
+  }
+  onMarketTrade=time=>{
+   lastSuccess=time;feedNote='';retry=1000;
+   clearTimeout(heartbeat);
+   heartbeat=setTimeout(recover,Math.max(0,time+tradeTimeout-Date.now()))
+  };
+  heartbeat=setTimeout(recover,tradeTimeout);
   ws.onopen=()=>{
    ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',params:[{mentions:[pool]},{commitment:'confirmed'}]}));
-   ws.send(JSON.stringify({jsonrpc:'2.0',id:2,method:'slotSubscribe',params:[]}))
   };
   ws.onmessage=async({data})=>{
    if(ws!==socket||stopped)return;
    const msg=JSON.parse(data);
    if(msg.error){ws.close();return}
-   if(msg.id===1){sub=msg.result;feedNote='';ordered=Promise.all([setup,history()])}
+   if(msg.id===1){sub=msg.result;ordered=Promise.all([setup,history()])}
    if(sub===undefined)return;
-   arm();lastSuccess=Date.now();
    if(msg.method!=='logsNotification'||msg.params.subscription!==sub)return;
    const v=msg.params.result.value,key=v.signature;
    if(v.err||!key||waiting.has(key))return;
@@ -323,22 +341,13 @@ function streamChart(pair,decimals){
     waiting.delete(key);
     if(ws!==socket||stopped||ws.readyState!==WebSocket.OPEN)return;
     if(!tx){if(!decode)ws.close();return}
-    retry=1000;
     const q=poolSwap(tx,other,state,usd);
     publish(q,slot,tx)
    }).catch(()=>ws.close())
   };
-  ws.onclose=()=>{
-   clearTimeout(heartbeat);
-   if(ws!==socket||stopped)return;
-   for(const fast of extras)fast.close();
-   extras.clear();
-   lastSuccess=0;feedNote='Reconnecting market feed…';
-   setTimeout(()=>{if(socket===ws)connect()},retry);
-   retry=Math.min(30000,retry*2)
-  }
+  ws.onclose=ws.onerror=recover
  }
- window.addEventListener('pagehide',()=>{stopped=true;for(const fast of extras)fast.close();extras.clear();socket?.close()});
+ window.addEventListener('pagehide',()=>{stopped=true;onMarketTrade=null;lastSuccess=0;for(const fast of extras)fast.close();extras.clear();socket?.close()});
  window.addEventListener('pageshow',()=>{if(stopped){stopped=false;connect()}});
  connect()
 }
@@ -768,7 +777,7 @@ function prune(now){
  if(i)rememberOlder(tape.splice(0,i))
 }
 // Feed health uses the last successful response, independent of trade frequency.
-const live=()=>lastSuccess>0&&Date.now()-lastSuccess<30000;
+const live=()=>lastSuccess>0&&Date.now()-lastSuccess<tradeTimeout;
 const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
 // Shared by the simulator and wallet. A quiet market does not invalidate the chart.
 const freshTrade=()=>!!quote&&quote.time<=feedNow();
@@ -1177,7 +1186,7 @@ function goalMove(){
  return (price-reference)/reference*100
 }
 function runWatcherGoal(holding,buySecond,run,busy,checking,lastGoalTrade,dispatch,entryMark){
-  if(simulated&&(busy||checking))return;
+  if(simulated?(busy||checking):!live())return;
   let reason='';
   if(holding){
    const bars=chartBars().slice(-5).filter(b=>b.t>buySecond);
