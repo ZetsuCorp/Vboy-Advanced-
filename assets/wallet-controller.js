@@ -134,10 +134,7 @@ const vboyWallet=(()=>{
     const changed=amount!==sol;sol=amount;solSlot=slot;
     return changed
    }
-   if(kind.key){
-    if(value?.lamports&&value.data?.parsed?.info?.owner===owner)return false;
-    return tokenUpdate(kind.key,null,slot,kind.program)
-   }
+   if(kind.key)return tokenUpdate(kind.key,value,slot,kind.program);
    return tokenUpdate(value.pubkey,value.account,slot,kind.program)
   }
   async function snapshot(){

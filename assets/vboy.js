@@ -184,6 +184,8 @@ const broker=(()=>{
  }
  function dispatchGoal(buying,reason,vote){
   if(!active||!watching()||!run||rows.length>=run.limit)return;
+  // A new candle can repeat BUY before the first purchase reaches the wallet.
+  if(buying&&purchase&&!purchase.recorded)return;
   if(lastGoalTrade===quote.id)return;
   lastGoalTrade=quote.id;
   buttonOrder(buying,{reason,vote})
