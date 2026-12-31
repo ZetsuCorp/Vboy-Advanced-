@@ -543,9 +543,12 @@ let rideTrades=0,capturedWindow=null;
 let journal=[],roundSwaps=0,startedAt='',blockVolume=0;
 // Live reporting is separate from the signal-price ledger used by the Watcher.
 const feeLedger=(()=>{
- let worker;
+ let worker,nextRetry=0;
+ const retries=new Map();
  const trades=new Map(),rounds=new Map();
  function reset(){
+  for(const timer of retries.values())clearTimeout(timer);
+  retries.clear();nextRetry=0;
   worker?.terminate();worker=null;trades.clear();rounds.clear()
  }
  function partial(item,reason){
@@ -569,32 +572,50 @@ const feeLedger=(()=>{
   item.state='ready';item.reason='';
   return true
  }
- function readReceipt(item,reason){
+ // Retry only the read, never the wallet order. Space out recovery after an RPC outage.
+ function retryReceipt(item,wait=0){
+  if(trades.get(item.signature)!==item||retries.has(item)||item.delta!=null)return;
+  item.state='pending';item.reason='Retrieving confirmed transaction';
+  item.delay=Math.min(60000,(item.delay||500)*2);
+  const now=Date.now();
+  const at=Math.max(nextRetry,now+item.delay,now+wait);
+  nextRetry=at+1000;
+  retries.set(item,setTimeout(()=>{
+   retries.delete(item);
+   if(item.delta==null)readReceipt(item)
+  },at-now))
+ }
+ function readReceipt(item){
   if(trades.get(item.signature)!==item)return;
-  item.reason=reason;
+  item.reason="Retrieving confirmed transaction";
   try{
    if(!worker){
-    worker=new Worker('assets/round-fees.js?v=receiptNet1');
+    worker=new Worker('assets/round-fees.js?v=receiptRetry1');
     worker.onmessage=({data})=>{
      const trade=trades.get(data.signature);
-     if(trade&&!complete(trade,data))partial(trade,data.reason||trade.reason)
+     if(!trade)return;
+     if(data.retryable){retryReceipt(trade,data.wait);return}
+     if(!complete(trade,data))partial(trade,data.reason||'Fee details unavailable')
     };
     worker.onerror=()=>{
-     for(const t of trades.values())if(t.state==='pending'&&t.reason)partial(t,t.reason);
+     for(const t of trades.values())if(t.state==='pending')retryReceipt(t);
      worker.terminate();worker=null
     }
    }
    worker.postMessage(item)
-  }catch{partial(item,reason)}
+  }catch{retryReceipt(item)}
  }
  async function send(item){
   item.state='pending';item.reason='';
+  if(item.delta==null)readReceipt(item);
   try{
    const data=await vboyWallet.tradeFees(item.signature,item.mint,item.side);
    if(trades.get(item.signature)!==item)return;
-   if(data.signature===item.signature)complete(item,data);
-   readReceipt(item,'Execution receipt unavailable')
-  }catch(e){readReceipt(item,e.message||'Wallet history unavailable')}
+   if(data.signature===item.signature&&complete(item,data))return;
+   if(item.delta!=null)partial(item,'Fee details unavailable');
+  }catch(e){
+   if(item.delta!=null&&item.usd==null)partial(item,e.message||'Fee details unavailable')
+  }
  }
  function add(event,rate){
   if(!event.signature||trades.has(event.signature))return;

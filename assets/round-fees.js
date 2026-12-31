@@ -1,4 +1,4 @@
-// Dedicated reporting worker. No wallet access, polling, or trading callbacks.
+// Dedicated reporting worker. Read-only transaction lookup.
 'use strict';
 const amm='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA';
 const wrappedSOL='So11111111111111111111111111111111111111112';
@@ -76,19 +76,25 @@ function execution(tx,{signature,owner,mint,side}){
 }
 self.onmessage=async({data})=>{
  const {signature}=data;
+ let retryable=true,wait=0;
  try{
   const response=await fetch('https://solana-rpc.publicnode.com',{
    method:'POST',headers:{'Content-Type':'application/json'},priority:'low',signal:AbortSignal.timeout(12000),
    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTransaction',params:[signature,
     {commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:1}]})
   });
-  if(!response.ok)throw Error('RPC unavailable');
+  if(!response.ok){
+   const header=response.headers?.get('Retry-After');
+   if(header)wait=Math.max(0,Number(header)*1000||Date.parse(header)-Date.now()||0);
+   throw Error('RPC unavailable')
+  }
   const {result,error}=await response.json();
-  if(error||!result?.meta)throw Error('Transaction data missing');
+  if(error||!result?.meta)throw Error('Waiting for transaction data');
+  retryable=false;
   result.transaction.message.accountKeys.push(...(result.meta.loadedAddresses?.writable||[]),...(result.meta.loadedAddresses?.readonly||[]));
   const receipt=execution(result,data);
   let fees;
   try{fees=readFees(result,data)}catch(e){receipt.reason=e.message}
   self.postMessage({signature,...receipt,...fees})
- }catch(e){self.postMessage({signature,unavailable:true,reason:e.message})}
+ }catch(e){self.postMessage({signature,retryable,wait,reason:e.message})}
 };
