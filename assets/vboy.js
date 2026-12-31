@@ -5,9 +5,7 @@ const broker=(()=>{
  const market=window.VHouseMarketData;
  let asset,purchase,sale,checking=false;
  let solEntry=false;
- let busy=false, pendingSide=null;
- // Keep the turn reserved through submission and any lag in wallet updates.
- function orderPending(){return busy||pendingSide!==null}
+ let busy=false;
  const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
  function entered(){
   const v=$('solAmount').value;
@@ -119,7 +117,7 @@ const broker=(()=>{
   // One continuous Watcher signal is one action, including while the chart redraws.
   let goal;
   runWatcherGoal(rawHeld,purchase?.second,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
-   if(orderPending()||buying===rawHeld)return;
+   if(busy||buying===rawHeld||lastGoalTrade===quote.id)return;
    if(!buying&&!purchase?.roundCost){
     if(!purchase||!uint(purchase.beforeRaw)){
      message('RIDE · BUY cost unavailable for automatic SELL.');
@@ -143,13 +141,9 @@ const broker=(()=>{
  function controls(){
   const ok=unlocked()&&vboyWallet.balances;
   const balance=liveBalance();
-  if(!busy&&balance!==undefined&&pendingSide===/[1-9]/.test(balance)){
-   pendingSide=null;
-   previousGoal=undefined
-  }
   const blocked=!ok||!asset||busy;
   if(active||recovering)$('play').disabled=false;
-  else if(blocked||orderPending())$('play').disabled=true;
+  else if(blocked)$('play').disabled=true;
   const size=entered();
   $('buy').disabled=!!blocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=!!blocked;
@@ -253,7 +247,7 @@ const broker=(()=>{
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
-  if(busy||pendingSide===buying||(decision&&orderPending())||!asset||!unlocked()||!vboyWallet.balances)return;
+  if(busy||!asset||!unlocked()||!vboyWallet.balances)return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   if($('coin').value.trim()!==mint)return message('Load the selected mint before trading.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
@@ -264,7 +258,6 @@ const broker=(()=>{
   try{
    displayTurn();
    const response=await sendOrder(buying,direct,signal);
-   pendingSide=buying;
    setMintDecimals(response.tokenDecimals);
    const {signature}=response;
    if(buying&&!direct){
@@ -285,10 +278,9 @@ const broker=(()=>{
     message('RIDE · Waiting for gains to cover BUY + SELL fees.');
     return
    }
-   if(e.uncertain)pendingSide=buying;
    if(decision)failedQuote=quote?.id;
    message(e.message)
   }finally{seenDuringSubmit.clear();busy=false;render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return sellTurn()}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy},get sellTurn(){return sellTurn()}}
 })();
