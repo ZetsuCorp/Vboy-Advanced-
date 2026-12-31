@@ -541,22 +541,45 @@ const feeLedger=(()=>{
  function reset(){
   worker?.terminate();worker=null;trades.clear();rounds.clear()
  }
- function send(trade){
-  trade.state='pending';
+ function partial(item,reason){
+  item.reason=reason;
+  item.state=item.network==null?'unavailable':'partial'
+ }
+ function complete(item,data){
+  if(item!==trades.get(data.signature))return;
+  if(Number.isSafeInteger(data.network)&&data.network>=0)item.network=data.network;
+  if(Number.isSafeInteger(data.swap)&&data.swap>=0)item.swap=data.swap;
+  if(item.network==null||item.swap==null||!(item.rate>0))return false;
+  item.usd=(item.network+item.swap)*item.rate/1e9;
+  item.state='ready';item.reason='';
+  return true
+ }
+ function fallback(item,reason){
+  if(trades.get(item.signature)!==item)return;
+  item.reason=reason;
   try{
    if(!worker){
-    worker=new Worker('assets/round-fees.js?v=1');
+    worker=new Worker('assets/round-fees.js?v=feeHistory2');
     worker.onmessage=({data})=>{
-     const item=trades.get(data.signature);
-     if(item)Object.assign(item,data,{state:data.unavailable?'unavailable':'ready'})
+     const trade=trades.get(data.signature);
+     if(trade&&!complete(trade,data))partial(trade,trade.reason||data.reason)
     };
     worker.onerror=()=>{
-     for(const t of trades.values())if(t.state==='pending')t.state='unavailable';
+     for(const t of trades.values())if(t.state==='pending'&&t.reason)partial(t,t.reason);
      worker.terminate();worker=null
     }
    }
-   worker.postMessage(trade)
-  }catch{trade.state='unavailable'}
+   worker.postMessage(item)
+  }catch{partial(item,reason)}
+ }
+ async function send(item){
+  item.state='pending';item.reason='';
+  try{
+   const data=await vboyWallet.tradeFees(item.signature,item.mint,item.side);
+   if(trades.get(item.signature)!==item)return;
+   if(data.signature===item.signature&&complete(item,data))return;
+   fallback(item,'Swap fee missing from history')
+  }catch(e){fallback(item,e.message||'Wallet history unavailable')}
  }
  function add(event,rate){
   if(!event.signature||trades.has(event.signature))return;
@@ -569,8 +592,14 @@ const feeLedger=(()=>{
  }
  function round(n){
   const {BUY,SELL}=rounds.get(n)||{};
-  if([BUY,SELL].some(t=>!t||t.state==='unavailable'))return {label:'Unavailable'};
-  if([BUY,SELL].some(t=>t.state==='pending'))return {label:'Pending'};
+  const pair=[BUY,SELL];
+  if(pair.some(t=>t?.state==='pending'))return {label:'Pending'};
+  if(pair.some(t=>t?.state!=='ready')){
+   const known=pair.filter(t=>t?.network!=null&&t.rate>0);
+   if(!known.length)return {label:'Unavailable'};
+   const subtotal=known.reduce((sum,t)=>sum+(t.usd??t.network*t.rate/1e9),0);
+   return {label:'$'+subtotal.toFixed(5)+' partial'}
+  }
   const usd=BUY.usd+SELL.usd;
   return {usd,label:'$'+usd.toFixed(5)}
  }
@@ -583,7 +612,7 @@ const feeLedger=(()=>{
    else missing++
   });
   if(!rows.length)return 'Closed round fees —';
-  if(missing||pending)return 'Fees · '+(rows.length-missing-pending)+'/'+rows.length+' rounds verified'+(pending?' · '+pending+' pending':'')+(missing?' · '+missing+' unavailable':'');
+  if(missing||pending)return 'Fees · '+(rows.length-missing-pending)+'/'+rows.length+' rounds verified'+(pending?' · '+pending+' pending':'')+(missing?' · '+missing+' incomplete':'');
   return 'Closed round fees $'+fees.toFixed(5)+' · Estimated net '+money(gross-fees)
  }
  function exportEvents(events){
@@ -591,14 +620,14 @@ const feeLedger=(()=>{
   return events.map(e=>{
    const t=trades.get(e.signature),f=e.event==='SELL'?round(e.round):null;
    if(e.signature)running=running==null||t?.usd==null?null:running+t.usd;
-   return {...e,fee_pct:'',fee_paid:t?.usd??'',fees_total:running??'',fee_status:t?.state??'',
+   return {...e,fee_pct:'',fee_paid:t?.usd??'',fees_total:running??'',fee_status:t?.state??'',fee_detail:t?.reason??'',
     network_fee_lamports:t?.network??'',swap_fee_lamports:t?.swap??'',sol_usd_at_order:t?.rate??'',
     round_fees_usd:f?.usd??'',estimated_round_after_fees_usd:f?.usd!=null?e.round_net-f.usd:'',
     estimated_closed_after_fees_usd:f&&running!=null?e.cumulative_net-running:''}
   })
  }
- function retry(){for(const t of trades.values())if(t.state==='unavailable')send(t)}
- return {reset,add,round,summary,exportEvents,retry,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable')}
+ function retry(){for(const t of trades.values())if(t.state==='unavailable'||t.state==='partial')send(t)}
+ return {reset,add,round,summary,exportEvents,retry,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
 })();
 if(!simulated&&$('retryFees'))$('retryFees').onclick=feeLedger.retry;
 function record(event,reason,extra={}){

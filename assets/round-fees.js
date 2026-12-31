@@ -47,11 +47,12 @@ self.onmessage=async({data})=>{
   const response=await fetch('https://solana-rpc.publicnode.com',{
    method:'POST',headers:{'Content-Type':'application/json'},priority:'low',signal:AbortSignal.timeout(12000),
    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTransaction',params:[signature,
-    {commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:0}]})
+    {commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:1}]})
   });
   if(!response.ok)throw Error('RPC unavailable');
-  const {result}=await response.json();
+  const {result,error}=await response.json();
+  if(error||!result?.meta)throw Error('Transaction data missing');
   result.transaction.message.accountKeys.push(...(result.meta.loadedAddresses?.writable||[]),...(result.meta.loadedAddresses?.readonly||[]));
   self.postMessage({signature,...readFees(result,data)})
- }catch{self.postMessage({signature,unavailable:true})}
+ }catch(e){self.postMessage({signature,unavailable:true,reason:e.message})}
 };

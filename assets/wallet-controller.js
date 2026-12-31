@@ -144,6 +144,7 @@ const vboyWallet=(()=>{
  show(false);
  return {
   owner,unlocked,message,balance,history,reload,
+  tradeFees:(signature,mint,side)=>call('vboy-trade-fees',{signature,mint,side}),
   get historyOpen(){return $('records').open},
   get balances(){return balances},get rate(){return rate},get session(){return version},
   bind(mint,locked,refreshOrders){if(asset!==mint)balanceRevision++;asset=mint;onLock=locked;onRefresh=refreshOrders},
