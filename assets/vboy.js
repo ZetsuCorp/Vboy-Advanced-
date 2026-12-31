@@ -46,30 +46,61 @@ const broker=(()=>{
   check(uint(a)&&(!b||uint(b))&&!/[1-9]/.test(b.slice(d)),'Invalid token amount.');
   return BigInt(a+b.padEnd(d,'0').slice(0,d))
  }
- // Match the wallet response to the confirmed pool feed, in either arrival order.
- const awaitingRefresh=new Map(),seenDuringSubmit=new Set();
- let refreshDue=false;
- function tradeConfirmed(signature){
-  if(!signature)return;
-  const trade=awaitingRefresh.get(signature);
-  if(!trade){
-   if(busy)seenDuringSubmit.add(signature);
+ // One confirmed wallet event per submitted signature, independent of the chart.
+ const awaitingRefresh=new Set(),seenDuringSubmit=new Map();
+ let walletSocket=null,refreshSlot=0;
+ function stopWalletFeed(){
+  const ws=walletSocket;
+  walletSocket=null;ws?.close();
+  awaitingRefresh.clear();seenDuringSubmit.clear();refreshSlot=0
+ }
+ function walletConfirmed(signature,slot){
+  if(!awaitingRefresh.delete(signature)){
+   if(busy)seenDuringSubmit.set(signature,slot);
    return
   }
-  awaitingRefresh.delete(signature);
-  if(trade.session!==vboyWallet.session||!unlocked())return;
-  if(checking)refreshDue=true;
-  else $('refresh').click()
+  refreshSlot=Math.max(refreshSlot,slot);
+  if(!checking)$('refresh').click()
+ }
+ function watchWallet(){
+  if(walletSocket||!unlocked())return;
+  const unavailable=()=>message('Wallet notifications offline. Use Refresh to update balances.');
+  let ws;
+  try{ws=new WebSocket('wss://solana-rpc.publicnode.com')}catch{unavailable();return}
+  walletSocket=ws;
+  let sub;
+  ws.onopen=()=>{
+   if(ws===walletSocket)ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',
+    params:[{mentions:[vboyWallet.owner]},{commitment:'confirmed'}]}))
+  };
+  ws.onmessage=({data})=>{
+   if(ws!==walletSocket||!unlocked())return;
+   const msg=JSON.parse(data);
+   if(msg.error){ws.close();return}
+   if(msg.id===1){sub=msg.result;return}
+   if(sub===undefined||msg.method!=='logsNotification'||msg.params?.subscription!==sub)return;
+   const {context,value}=msg.params.result;
+   if(value?.signature&&!value.err&&Number.isSafeInteger(context?.slot)&&context.slot>0)
+    walletConfirmed(value.signature,context.slot)
+  };
+  ws.onclose=()=>{
+   if(ws!==walletSocket)return;
+   walletSocket=null;
+   if(unlocked())unavailable()
+  }
  }
  async function refreshOrders(){
   if(checking)return;
+  watchWallet();
+  const slot=refreshSlot;
+  refreshSlot=0;
   checking=true;render();
   try{
-   await vboyWallet.reload();
+   await vboyWallet.reload(slot);
    syncInputs();
   }finally{
    checking=false;render();
-   if(refreshDue){refreshDue=false;if(unlocked())$('refresh').click()}
+   if(refreshSlot&&unlocked())$('refresh').click()
   }
  }
  function pause(){
@@ -149,7 +180,7 @@ const broker=(()=>{
   $('buy').onclick=()=>buttonOrder(true);
   $('sell').onclick=()=>buttonOrder(false);
   asset=validMint(mint)&&mint!==market.assets[0].mint;
-  vboyWallet.bind(asset?mint:null,()=>{awaitingRefresh.clear();seenDuringSubmit.clear();refreshDue=false;endRun();pause();render()},refreshOrders);
+  vboyWallet.bind(asset?mint:null,()=>{stopWalletFeed();endRun();pause();render()},refreshOrders);
   if(mint)coin=mint.slice(0,6);
   if(mint)$('practice').href='window-game/?mint='+encodeURIComponent(mint);
   if(mint&&!asset)message('Use a token mint. SOL is the payment asset.');
@@ -228,6 +259,7 @@ const broker=(()=>{
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
+  watchWallet();
   busy=true;
   try{
    displayTurn();
@@ -240,9 +272,8 @@ const broker=(()=>{
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
-   if(!seenDuringSubmit.has(signature))awaitingRefresh.set(signature,{session:signal.session});
-   if(checking)refreshDue=true;
-   else $('refresh').click();
+   awaitingRefresh.add(signature);
+   if(seenDuringSubmit.has(signature))walletConfirmed(signature,seenDuringSubmit.get(signature));
    markChartFill(buying,signal.mark,signal.time);
    displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
@@ -259,5 +290,5 @@ const broker=(()=>{
    message(e.message)
   }finally{seenDuringSubmit.clear();busy=false;render()}
  }
- return {tradeConfirmed,setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return sellTurn()}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return orderPending()},get sellTurn(){return sellTurn()}}
 })();
