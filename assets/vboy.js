@@ -89,6 +89,21 @@ const broker=(()=>{
   let goal;
   runWatcherGoal(rawHeld,purchase?.second,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
    if(orderPending()||buying===rawHeld)return;
+   if(!buying&&!purchase?.roundCost){
+    if(!purchase||!uint(purchase.beforeRaw)){
+     message('RIDE · BUY cost unavailable for automatic SELL.');
+     return
+    }
+    // Read the existing fee record by signature. Pool fees are reflected in
+    // tokens received and previewed SOL proceeds, even on a partial report.
+    const [entry]=feeLedger.exportEvents([{event:'BUY',signature:purchase.signature}]);
+    const fee=entry.network_fee_lamports;
+    if(!Number.isSafeInteger(fee)||fee<=0){
+     message('RIDE · Waiting for BUY network fee.');
+     return
+    }
+    purchase.roundCost={buyLamports:String(purchase.lamports),buyFeeLamports:String(fee),beforeRaw:purchase.beforeRaw}
+   }
    goal=buying;
    if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
   },purchase?.mark);
@@ -179,6 +194,7 @@ const broker=(()=>{
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
   const quantity=raw(liveBalance(),mintDecimals);
   check(quantity>0n,'No tokens available to sell.');
+  if(!direct)params.roundCost=signal.allocation.roundCost;
   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
  }
  // Reports follow the wallet change.
@@ -221,7 +237,7 @@ const broker=(()=>{
    setMintDecimals(response.tokenDecimals);
    const {signature}=response;
    if(buying&&!direct){
-    purchase={...signal,reason,signature,second:Math.floor(signal.time/1000)}
+    purchase={...signal,beforeRaw:response.beforeRaw,reason,signature,second:Math.floor(signal.time/1000)}
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
@@ -231,6 +247,13 @@ const broker=(()=>{
    displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
   }catch(e){
+   if(!direct&&!buying&&!e.uncertain&&e.message==='VBA_FEE_WAIT'){
+    // Keep the current quote consumed, but let the next market update retry the same signal.
+    previousGoal=undefined;
+    failedQuote=lastGoalTrade;
+    message('RIDE · Waiting for gains to cover BUY + SELL fees.');
+    return
+   }
    if(e.uncertain)pendingSide=buying;
    if(decision)failedQuote=quote?.id;
    message(e.message)
