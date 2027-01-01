@@ -1,0 +1,81 @@
+name: Package manual Meteora instructions
+on:
+  push:
+    branches: [manual-meteora-build-39]
+permissions: {}
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Build and check pinned instruction libraries
+        run: |
+          set -eu
+          mkdir -p out
+          npm install --ignore-scripts --no-audit --no-fund --save-exact esbuild@0.25.12 @meteora-ag/dlmm@2.0.2 @meteora-ag/cp-amm-sdk@2.0.2 @solana/kit@8.6.0 @solana-program/token-2022@0.20.2
+          cat > buttons.ts <<'SOURCE'
+          import { Buffer } from "node:buffer";
+          import {PublicKey,TransactionInstruction} from "npm:@solana/web3.js@1.98.4";
+          
+          
+          
+          
+          export async function manualInstructions(ctx:any){
+            const {DLMM_ID,DAMM_ID,connection,program,poolKey,owner,token,sol,buying,size,decimals,clock,token2022,bps}=ctx;
+            const inputMint=buying?sol:token, outputMint=buying?token:sol;
+            function match(a:string,b:string){
+              if(!((a===inputMint&&b===outputMint)||(a===outputMint&&b===inputMint)))
+                throw Error("Loaded pool does not match the selected mint and SOL.");
+            }
+            const {address,createNoopSigner,createSolanaRpc}=await import("@solana/kit");
+            const rpc=createSolanaRpc(connection.rpcEndpoint);
+            const user=createNoopSigner(address(owner.toBase58())),pool=address(poolKey.toBase58());
+            const input=address(inputMint),output=address(outputMint);
+            let built;
+            if(program===DLMM_ID){
+              const {default:DLMM}=await import("@meteora-ag/dlmm");
+              const pair=await DLMM.create(rpc,pool);
+              match(pair.lbPair.tokenXMint,pair.lbPair.tokenYMint);
+              const forY=input===pair.lbPair.tokenXMint;
+              const bins=await pair.getBinArrayForSwap(forY);
+              const quote=pair.swapQuote(size,forY,bps,bins,false);
+              if(!(quote.minOutAmount>0n))throw Error("Quote too small for this swap.");
+              built=await pair.swap({inToken:input,outToken:output,inAmount:quote.consumedInAmount,
+                minOutAmount:quote.minOutAmount,lbPair:pool,user,binArraysPubkey:quote.binArraysPubkey});
+            }else if(program===DAMM_ID){
+              const {CpAmm,getTokenProgram,SwapMode}=await import("@meteora-ag/cp-amm-sdk");
+              const amm=new CpAmm(rpc),state=await amm.fetchPoolState(pool);
+              const {tokenAMint,tokenBMint,tokenAVault,tokenBVault}=state;
+              match(tokenAMint,tokenBMint);
+              if(!clock||clock.data.length<40)throw Error("Solana clock unavailable.");
+              const data=new DataView(clock.data.buffer,clock.data.byteOffset,clock.data.byteLength);
+              const currentPoint=state.activationType?data.getBigInt64(32,true):data.getBigUint64(0,true);
+              let info;
+              if(token2022){
+                const {fetchMint}=await import("@solana-program/token-2022");
+                info={mint:await fetchMint(rpc,address(token)),currentEpoch:data.getBigUint64(16,true)};
+              }
+              const quote=amm.getQuote2({inputTokenMint:input,slippage:bps,poolState:state,currentPoint,
+                amountIn:size,swapMode:SwapMode.ExactIn,hasReferral:false,
+                tokenADecimal:tokenAMint===sol?9:decimals,tokenBDecimal:tokenBMint===sol?9:decimals,
+                inputTokenInfo:buying?undefined:info,outputTokenInfo:buying?info:undefined});
+              if(!quote.minimumAmountOut||quote.minimumAmountOut<=0n)throw Error("Quote too small for this swap.");
+              built=await amm.swap2({payer:user,pool,inputTokenMint:input,outputTokenMint:output,amountIn:size,
+                swapMode:SwapMode.ExactIn,minimumAmountOut:quote.minimumAmountOut,tokenAVault,tokenBVault,tokenAMint,tokenBMint,
+                tokenAProgram:getTokenProgram(state.tokenAFlag),tokenBProgram:getTokenProgram(state.tokenBFlag),referralTokenAccount:null});
+            }else throw Error("Unsupported swap program.");
+            return built.instructions.map(ix=>new TransactionInstruction({
+              programId:new PublicKey(ix.programAddress),data:Buffer.from(ix.data??[]),
+              keys:(ix.accounts??[]).map(a=>({pubkey:new PublicKey(a.address),isSigner:!!(a.role&2),isWritable:!!(a.role&1)}))
+            }));
+          }
+          SOURCE
+          node_modules/.bin/esbuild buttons.ts --bundle --platform=node --format=esm --target=es2022 --external:npm:* --minify --legal-comments=external --outfile=out/buttons.mjs
+          node --check out/buttons.mjs
+          cp package-lock.json out/
+          sha256sum out/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-meteora
+          path: out
+          retention-days: 1
