@@ -226,42 +226,10 @@ const vboyWallet=(()=>{
    try{await feed.refresh()}catch{if(version===session&&unlocked())connect()}
   }else if(!feed)connect()
  }
- // Phantom's Wallet Standard interface accepts serialized legacy and v0 transactions.
- let phantom;
- const register=(...wallets)=>{
-  const candidate=wallets.find(w=>w.name==='Phantom'&&w.features?.['solana:signTransaction']&&w.features?.['standard:connect']);
-  if(candidate)phantom=candidate;
-  return ()=>{if(candidate&&phantom===candidate)phantom=undefined};
- };
- window.addEventListener('wallet-standard:register-wallet',event=>event.detail({register}));
- window.dispatchEvent(new CustomEvent('wallet-standard:app-ready',{detail:{register}}));
-
  async function submit(body){
-  const session=version,provider=phantom;
-  check(provider,'Open V Boy Advanced in a browser with Phantom enabled.');
-  const current=()=>check(session===version&&unlocked(),'Wallet locked.');
-  current();
-  if(!provider.accounts.length)await provider.features['standard:connect'].connect();
-  current();
-  const account=provider.accounts.find(a=>a.address===owner);
-  check(account,'In Phantom select the V Boy wallet '+owner+'.');
-  const prepared=await call(wallet,{action:'prepare-phantom',order:body});
-  const ready=()=>{
-   current();
-   check(provider.accounts.some(a=>a.address===owner),'Phantom account changed.');
-   check(Date.now()<prepared.expiresAt,'Quote expired.');
-  };
-  ready();
-  const transaction=Uint8Array.from(atob(prepared.transaction),c=>c.charCodeAt(0));
-  const [result]=await provider.features['solana:signTransaction'].signTransaction({
-   account,chain:'solana:mainnet',transaction
-  });
-  ready();
-  check(result?.signedTransaction?.length,'Phantom returned no signed transaction.');
-  const response=await call(wallet,{action:'submit-phantom',goal:body.goal,expiresAt:prepared.expiresAt,
-   signedTransaction:btoa(String.fromCharCode(...result.signedTransaction))});
+  const response=await call(wallet,body);
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
-  return {...response,tokenDecimals:prepared.tokenDecimals,tokenAccount:prepared.tokenAccount,outcome:verifyTrade(response,session)}
+  return {...response,outcome:verifyTrade(response,version)}
  }
  async function history(){
   const current=version;
