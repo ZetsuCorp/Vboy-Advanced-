@@ -209,17 +209,19 @@ const vboyWallet=(()=>{
   if(Number.isFinite(value)&&value>0){rate=value;displayBalance();if(balances)onChange()}
   else setTimeout(()=>{if(session===version&&unlocked())price()},30000)
  }
- async function verifyTrade(receipt,session,side){
-  let status=receipt.status;
+ async function verifyTrade(receipt,session){
+  let status=receipt.status,reason;
   for(const wait of [0,2000,4000,8000,16000]){
    if(status==='confirmed'||status==='failed')break;
    if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
    if(version!==session||!unlocked())return;
-   try{status=(await call(wallet,{action:'verify-token',signature:receipt.signature})).status}catch{}
+   try{({status,reason}=await call(wallet,{action:'verify-token',signature:receipt.signature}))}catch{}
   }
   if(version!==session||!unlocked())return;
-  if(status==='failed')message(side+' failed · '+receipt.signature);
-  if(status!=='confirmed'&&status!=='failed')message(side+' pending · '+receipt.signature);
+  void refreshAfterTrade(session);
+  return {status,reason}
+ }
+ async function refreshAfterTrade(session){
   if(feed?.refresh){
    try{await feed.refresh()}catch{if(version===session&&unlocked())connect()}
   }else if(!feed)connect()
@@ -227,8 +229,7 @@ const vboyWallet=(()=>{
  async function submit(body){
   const response=await call(wallet,body);
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
-  void verifyTrade(response,version,body.action==='buy-token'?'BUY':'SELL');
-  return response
+  return {...response,outcome:verifyTrade(response,version)}
  }
  async function history(){
   const current=version;
