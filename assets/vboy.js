@@ -61,21 +61,6 @@ const broker=(()=>{
   let goal;
   runWatcherGoal(rawHeld,purchase?.second,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
    if(busy||buying===rawHeld||lastGoalTrade===quote.id)return;
-   if(!buying&&!purchase?.roundCost){
-    if(!purchase||!uint(purchase.beforeRaw)){
-     message('RIDE · BUY cost unavailable for automatic SELL.');
-     return
-    }
-    // Read the existing fee record by signature. Pool fees are reflected in
-    // tokens received and previewed SOL proceeds, even on a partial report.
-    const [entry]=feeLedger.exportEvents([{event:'BUY',signature:purchase.signature}]);
-    const fee=entry.network_fee_lamports;
-    if(!Number.isSafeInteger(fee)||fee<=0){
-     message('RIDE · Waiting for BUY network fee.');
-     return
-    }
-    purchase.roundCost={buyLamports:String(purchase.lamports),buyFeeLamports:String(fee),beforeRaw:purchase.beforeRaw}
-   }
    goal=buying;
    if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
   },purchase?.mark);
@@ -140,36 +125,16 @@ const broker=(()=>{
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- async function sendOrder(buying,direct,signal){
-  const {sol,lamports,session}=signal;
-  if(!direct)check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  const token=signal.token;
-  if(!direct&&!buying&&mintDecimals===null){
-   const data=await request('tokens/'+mint);
-   const info=data.data?.attributes;
-   check(info?.address===mint,'Token mint mismatch.');
-   setMintDecimals(info.decimals)
-  }
+ function sendOrder({buying,token,lamports,session}){
   check(session===vboyWallet.session&&unlocked(),'Wallet locked.');
-  if(!direct){
-   check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
-   check(ready(),'Chart unavailable.');
-  }
+  const params={goal:true,mint:token};
   if(buying){
    check(lamports>0n,'Enter a valid trade amount.');
-   return vboyWallet.submit({goal:true,manual:direct,mint:token,action:'buy-token',lamports:String(lamports)})
+   return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
   }
-  const params={goal:true,mint:token};
-  if(direct){
-   const holding=vboyWallet.holding(token);
-   const amount=holding?.raw>0n?{inputTokenRaw:String(holding.raw),decimals:holding.d}:{sellAll:true};
-   return vboyWallet.submit({...params,manual:true,action:'sell-token',...amount})
-  }
-  check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
-  const quantity=raw(liveBalance(),mintDecimals);
-  check(quantity>0n,'No tokens available to sell.');
-  if(!direct)params.roundCost=signal.allocation.roundCost;
-  return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(quantity),decimals:mintDecimals})
+  const holding=vboyWallet.holding(token);
+  const amount=holding?.raw>0n?{inputTokenRaw:String(holding.raw),decimals:holding.d}:{sellAll:true};
+  return vboyWallet.submit({...params,action:'sell-token',...amount})
  }
  // Reports follow the wallet change.
  function reflectBalance(balance){
@@ -198,19 +163,18 @@ const broker=(()=>{
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
-  if(busy||!unlocked()||(decision&&!vboyWallet.balances))return;
+  if(busy||!unlocked())return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   const token=$('coin').value.trim();
   if(!direct&&token!==mint)return message('Load the selected mint before trading.');
   if(!validMint(token)||token===market.assets[0].mint)return message('Enter a valid token mint.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={token,buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
-   beforeRaw:buying&&!direct?String(vboyWallet.holding(token)?.raw??0n):undefined,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
   busy=true;
   try{
    displayTurn();
-   const response=await sendOrder(buying,direct,signal);
+   const response=await sendOrder(signal);
    if(token!==mint){
     message('Submitted '+(buying?'BUY':'SELL')+' · '+token+'.');
     return
@@ -226,13 +190,6 @@ const broker=(()=>{
    displayTurn();
    message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
   }catch(e){
-   if(!direct&&!buying&&!e.uncertain&&e.message==='VBA_FEE_WAIT'){
-    // Keep the current quote consumed, but let the next market update retry the same signal.
-    previousGoal=undefined;
-    failedQuote=lastGoalTrade;
-    message('RIDE · Waiting for gains to cover BUY + SELL fees.');
-    return
-   }
    if(decision)failedQuote=quote?.id;
    message(e.message)
   }finally{busy=false;render()}
