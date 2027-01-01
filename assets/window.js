@@ -9,7 +9,7 @@ let coin='Token',pool='',leg='',venue='',feedNote='Paste a Solana mint address a
 let quote=null,opening=0,dateKey='',series=[],daily=[],moves=[],price=0,historyBusy=false,historyStamp=0;
 // Pace cached swap batches by their original timestamps. The round timer still uses wall time.
 const feedDelay=0,feedNow=()=>Date.now()-feedDelay;
-let queue=[],tail=null,seq=0,lastSuccess=0;
+let queue=[],tail=null,seq=0,feedConnected=false;
 function validMint(s){
  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s))return false;
  let n=0n;
@@ -92,15 +92,11 @@ function ingest(data,stream=false){
  for(const part of segments)for(const key of part.ids)if(!retained.has(key))part.ids.delete(key);
  segments=segments.filter(part=>part.ids.size)
 }
-const tradeTimeout=20000;
-let onMarketTrade=null;
 function drain(){
  const now=feedNow();
  while(queue.length&&queue[0].time<=now){
   const q=queue.shift();
   q.id=++seq;
-  // Only an actual, current swap can renew the market feed.
-  if(now-q.time<tradeTimeout&&onMarketTrade)onMarketTrade(q.time);
   if(!simulated&&displayMarketCap(q.marketCapUsd))capQuoteId=q.id;
   if(quote)accept(q);
   else {quote=q;price=q.p;series=[price];tape.push(q)}
@@ -286,11 +282,10 @@ function streamChart(pair,decimals){
    refresh()
   }).catch(()=>{});
   let ordered;
-  let sub,heartbeat;
+  let sub;
   function recover(){
    if(stopped||socket!==ws)return;
-   clearTimeout(heartbeat);
-   socket=null;onMarketTrade=null;lastSuccess=0;
+   socket=null;feedConnected=false;
    feedNote='Reconnecting market feed…';
    for(const fast of extras)fast.close();
    extras.clear();
@@ -298,12 +293,6 @@ function streamChart(pair,decimals){
    setTimeout(()=>{if(!socket&&!stopped)connect()},retry);
    retry=Math.min(30000,retry*2)
   }
-  onMarketTrade=time=>{
-   lastSuccess=time;feedNote='';retry=1000;
-   clearTimeout(heartbeat);
-   heartbeat=setTimeout(recover,Math.max(0,time+tradeTimeout-Date.now()))
-  };
-  heartbeat=setTimeout(recover,tradeTimeout);
   ws.onopen=()=>{
    ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',params:[{mentions:[pool]},{commitment:'confirmed'}]}));
   };
@@ -311,7 +300,12 @@ function streamChart(pair,decimals){
    if(ws!==socket||stopped)return;
    const msg=JSON.parse(data);
    if(msg.error){ws.close();return}
-   if(msg.id===1){sub=msg.result;ordered=Promise.all([setup,history()])}
+   if(msg.id===1){
+    if(msg.result==null){recover();return}
+    sub=msg.result;
+    feedConnected=true;feedNote='';retry=1000;
+    ordered=Promise.all([setup,history()])
+   }
    if(sub===undefined)return;
    if(msg.method!=='logsNotification'||msg.params.subscription!==sub)return;
    const v=msg.params.result.value,key=v.signature;
@@ -349,7 +343,7 @@ function streamChart(pair,decimals){
   };
   ws.onclose=ws.onerror=recover
  }
- window.addEventListener('pagehide',()=>{stopped=true;onMarketTrade=null;lastSuccess=0;for(const fast of extras)fast.close();extras.clear();socket?.close()});
+ window.addEventListener('pagehide',()=>{stopped=true;feedConnected=false;for(const fast of extras)fast.close();extras.clear();socket?.close()});
  window.addEventListener('pageshow',()=>{if(stopped){stopped=false;connect()}});
  connect()
 }
@@ -799,7 +793,7 @@ function prune(now){
  if(i)rememberOlder(tape.splice(0,i))
 }
 // Feed health uses the last successful response, independent of trade frequency.
-const live=()=>lastSuccess>0&&Date.now()-lastSuccess<tradeTimeout;
+const live=()=>feedConnected;
 const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
 // Shared by the simulator and wallet. A quiet market does not invalidate the chart.
 const freshTrade=()=>!!quote&&quote.time<=feedNow();
@@ -1256,7 +1250,7 @@ function render(){
  $('report').disabled=$('csv').disabled=!journal.length;
  put('closedStats',journal.length?summaryLine():'Reports are available after Play. Export before resetting or refreshing.');
  const ok=ready(),n=rows.length,d=position?dir:pick||(ok?call():0),ref=dir<0?high:entry,p=position?dir*(price-ref)/ref:0,f=units?units*price-stake:0,e=cap+f-startingAmount;
- put('status',live()?(simulated?'● Live prices · Fake SOL':'● Solana · wallet'):!mint?'Solana':pool?'Solana · Waiting':'Solana · Mint lookup','tag '+(live()?'g':'y'));
+ put('status',live()?(simulated?'● Live prices · Fake SOL':'● Solana · Connected'):!mint?'Solana':pool?'Solana · Connecting':'Solana · Mint lookup','tag '+(live()?'g':'y'));
  put('balance',invalidAmount?'—':'$'+(cap+f).toFixed(4));if(simulated||!$('goalFees'))put('goalDelta',goalText(e));else feeLedger.showCoverage(e);put('earned',money(e),'big '+col(e));put('rounds',n+' / '+(invalidRounds?'—':roundLimit));put('wins',rows.filter(r=>r.net>0).length+' profitable');put('total',clock(total));
  put('price',price?'$'+fmt(price):quote?'$'+fmt(quote.p):'—');const move=goalMove();
  put('change',move===null?'—':pct(move),'big '+col(move));
