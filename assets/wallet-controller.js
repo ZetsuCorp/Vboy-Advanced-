@@ -121,7 +121,7 @@ const vboyWallet=(()=>{
    const {amount,decimals:d}=info.tokenAmount;
    if(!/^\d+$/.test(amount)||!Number.isInteger(d)||d<0||d>255)throw Error();
    const raw=BigInt(amount);
-   accounts.set(key,{mint:info.mint,amount:raw,d,slot});
+   accounts.set(key,{program,mint:info.mint,amount:raw,d,slot});
    if(raw&&!watched.has(key)){
     watched.add(key);subscribe('accountSubscribe',key,{key,program})
    }
@@ -143,6 +143,20 @@ const vboyWallet=(()=>{
    const data=await call('vboy-holdings',{});
    if(!current())return;
    if(data.address!==owner||data.tokens?.length!==2||!Number.isSafeInteger(data.sol?.value))throw Error();
+   if(base){
+    apply('SOL',{context:data.sol.context,value:{lamports:data.sol.value}});
+    data.tokens.forEach(({context,value},i)=>{
+     if(context.slot<base[i])return;
+     const seen=new Set(value.map(row=>row.pubkey));
+     for(const [key,row] of accounts){
+      if(row.program===i&&!seen.has(key))tokenUpdate(key,null,context.slot,i)
+     }
+     for(const row of value)tokenUpdate(row.pubkey,row.account,context.slot,i);
+     base[i]=context.slot
+    });
+    publish();
+    return
+   }
    sol=data.sol.value;solSlot=data.sol.context.slot;
    base=data.tokens.map(t=>t.context.slot);
    data.tokens.forEach(({value},i)=>{
@@ -150,6 +164,7 @@ const vboyWallet=(()=>{
    });
    for(const event of buffer)apply(...event);
    buffer.length=0;
+   state.refresh=snapshot;
    clearTimeout(state.deadline);delay=1000;
    publish()
   }
@@ -194,9 +209,25 @@ const vboyWallet=(()=>{
   if(Number.isFinite(value)&&value>0){rate=value;displayBalance();if(balances)onChange()}
   else setTimeout(()=>{if(session===version&&unlocked())price()},30000)
  }
+ async function verifyBuy(receipt,session){
+  let status=receipt.status;
+  for(const wait of [0,2000,4000,8000,16000]){
+   if(status==='confirmed'||status==='failed')break;
+   if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
+   if(version!==session||!unlocked())return;
+   try{status=(await call(wallet,{action:'verify-token',signature:receipt.signature})).status}catch{}
+  }
+  if(version!==session||!unlocked())return;
+  if(status==='failed')message('BUY failed · '+receipt.signature);
+  if(status!=='confirmed'&&status!=='failed')message('BUY pending · '+receipt.signature);
+  if(feed?.refresh){
+   try{await feed.refresh()}catch{if(version===session&&unlocked())connect()}
+  }else if(!feed)connect()
+ }
  async function submit(body){
   const response=await call(body.action==='buy-token'?wallet:'vboy-advanced-sale',body);
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
+  if(body.action==='buy-token')void verifyBuy(response,version);
   return response
  }
  async function history(){

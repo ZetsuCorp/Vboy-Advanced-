@@ -147,9 +147,9 @@ const broker=(()=>{
   const token=signal.token;
   let route={venue,pool};
   const selected=$('coin').selectedPool;
-  if(direct&&selected?.mint===token){
+  if(!buying&&direct&&selected?.mint===token){
    route={venue:selected.venue,pool:selected.pool};
-  }else if(direct&&(token!==mint||!pool)){
+  }else if(!buying&&direct&&(token!==mint||!pool)){
    const {x}=await lookupPool(token);
    check(x,'No matching Meteora SOL pool for this mint.');
    route={venue:x.relationships.dex.data.id,pool:x.attributes.address};
@@ -168,11 +168,11 @@ const broker=(()=>{
    check(run&&run.mint===mint&&active&&watching()&&rows.length<run.limit,'Resume to restart the watcher.');
    check(ready(),'Chart unavailable.');
   }
-  const params={goal:true,fast:true,meteora:true,...route,mint:token,availableSOL:String(raw(b.SOL,9))};
   if(buying){
    check(lamports>0n,'Enter a valid trade amount.');
-   return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
+   return vboyWallet.submit({goal:true,mint:token,action:'buy-token',lamports:String(lamports)})
   }
+  const params={goal:true,fast:true,meteora:true,...route,mint:token,availableSOL:String(raw(b.SOL,9))};
   if(direct){
    const holding=vboyWallet.holding(token);
    check(holding,'No tokens available to sell.');
