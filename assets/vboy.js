@@ -88,7 +88,7 @@ const broker=(()=>{
   if(active||recovering)$('play').disabled=false;
   else if(blocked)$('play').disabled=true;
   const size=entered();
-  const manualBlocked=!ok||busy;
+  const manualBlocked=!unlocked()||busy;
   $('buy').disabled=manualBlocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
   $('sell').disabled=manualBlocked;
   put('stake',balance===undefined?'—':balance+' '+coin);
@@ -144,10 +144,6 @@ const broker=(()=>{
   const {sol,lamports,session}=signal;
   if(!direct)check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
   const token=signal.token;
-  const selected=$('coin').selectedPool;
-  if(direct){
-   check($('coin').value.trim()===token&&$('coin').selectedPool===selected,'Selected token changed.');
-  }
   if(!direct&&!buying&&mintDecimals===null){
    const data=await request('tokens/'+mint);
    const info=data.data?.attributes;
@@ -161,13 +157,13 @@ const broker=(()=>{
   }
   if(buying){
    check(lamports>0n,'Enter a valid trade amount.');
-   return vboyWallet.submit({goal:true,mint:token,action:'buy-token',lamports:String(lamports)})
+   return vboyWallet.submit({goal:true,manual:direct,mint:token,action:'buy-token',lamports:String(lamports)})
   }
   const params={goal:true,mint:token};
   if(direct){
    const holding=vboyWallet.holding(token);
-   check(holding,'No tokens available to sell.');
-   return vboyWallet.submit({...params,action:'sell-token',inputTokenRaw:String(holding.raw),decimals:holding.d})
+   const amount=holding?.raw>0n?{inputTokenRaw:String(holding.raw),decimals:holding.d}:{sellAll:true};
+   return vboyWallet.submit({...params,manual:true,action:'sell-token',...amount})
   }
   check(mintDecimals!==null,'Token decimals unavailable. Reload the token.');
   const quantity=raw(liveBalance(),mintDecimals);
@@ -202,7 +198,7 @@ const broker=(()=>{
   buttonOrder(buying,{reason,vote})
  }
  async function buttonOrder(buying,decision=null){
-  if(busy||!unlocked()||!vboyWallet.balances)return;
+  if(busy||!unlocked()||(decision&&!vboyWallet.balances))return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   const token=$('coin').value.trim();
   if(!direct&&token!==mint)return message('Load the selected mint before trading.');
