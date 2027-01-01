@@ -1214,8 +1214,9 @@ function runWatcherGoal(holding,buySecond,run,busy,checking,lastGoalTrade,dispat
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
    const current=bars.at(-1),move=entryMark>0?(price-entryMark)/entryMark*100:goalMove();
-   if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
-   else if(red>=4&&current.c<current.o)reason='Goal · four or more red';
+   if(!simulated&&!(current&&current.c>current.o&&entryMark>0&&price>entryMark))reason='';
+   else if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
+   else if(simulated&&red>=4&&current.c<current.o)reason='Goal · four or more red';
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
    put('goalSignal',reason?'SELL':'SELL MODE');
    $('goalVoter').className=reason?'lit':''

@@ -233,7 +233,10 @@ const vboyWallet=(()=>{
    if(pump)endpoint='vboy-manual-pumpswap';
    else if(/^(?:meteora(?:[-_].+)?|dlmm|damm[-_]?v2)$/i.test(body.venue))endpoint='vboy-manual-meteora';
   }
+  const autoSale=body.source==='watcher'&&body.action==='sell-token';
+  if(autoSale&&endpoint===wallet)return {status:'ride'};
   const response=await call(endpoint,body);
+  if(autoSale&&response.status==='ride'&&response.submitted===false)return response;
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
   return {...response,outcome:verifyTrade(response,version)}
  }

@@ -62,6 +62,7 @@ const broker=(()=>{
   let goal;
   runWatcherGoal(rawHeld,purchase?.second??0,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
    if(inFlight||buying===rawHeld||lastGoalTrade===quote.id)return;
+   if(!buying&&(!purchase?.recorded||!(purchase.mark>0&&price>purchase.mark)||sale))return;
    goal=buying;
    if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
   },purchase?.mark);
@@ -123,7 +124,7 @@ const broker=(()=>{
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- function sendOrder({buying,token,lamports,session,source}){
+ function sendOrder({buying,token,lamports,session,source,allocation}){
   check(session===vboyWallet.session&&unlocked(),'Wallet locked.');
   check(token===mint&&pool&&venue,'Load the selected pool before trading.');
   // Both triggers use the wallet's button endpoints. Preserve the trigger for reporting.
@@ -132,6 +133,7 @@ const broker=(()=>{
    check(lamports>0n,'Enter a valid trade amount.');
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
   }
+  if(source==='watcher')params.entryLamports=String(allocation.lamports);
   const holding=vboyWallet.holding(token);
   const amount=holding?.raw>0n?{inputTokenRaw:String(holding.raw),decimals:holding.d}:{sellAll:true};
   return vboyWallet.submit({...params,action:'sell-token',...amount})
@@ -182,6 +184,10 @@ const broker=(()=>{
   try{
    displayTurn();
    const response=await sendOrder(signal);
+   if(response.status==='ride'){
+    if(signal.session===vboyWallet.session&&purchase===signal.allocation)previousGoal=undefined;
+    return
+   }
    const {signature,outcome}=response;
    message(side+(response.status==='submitted'?' sent · confirming':' · delivery unverified')+' · '+signature);
    outcome?.then(result=>{
