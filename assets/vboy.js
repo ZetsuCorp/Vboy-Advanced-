@@ -162,6 +162,7 @@ const broker=(()=>{
   lastGoalTrade=quote.id;
   buttonOrder(buying,{reason,vote})
  }
+ let latestOrder=0;
  async function buttonOrder(buying,decision=null){
   if(busy||!unlocked())return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
@@ -171,24 +172,37 @@ const broker=(()=>{
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={token,buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
+  const order=++latestOrder,side=buying?'BUY':'SELL';
   busy=true;
   try{
    displayTurn();
    const response=await sendOrder(signal);
-   if(token!==mint){
-    message('Submitted '+(buying?'BUY':'SELL')+' · '+token+'.');
-    return
-   }
+   const {signature,outcome}=response;
+   message(side+(response.status==='submitted'?' sent · confirming':' · delivery unverified')+' · '+signature);
+   outcome?.then(result=>{
+    if(!result||signal.session!==vboyWallet.session||!unlocked())return;
+    const {status,reason}=result;
+    if(order===latestOrder){
+     const label=status==='confirmed'?'confirmed':status==='failed'?'failed'+(reason?' · '+reason:''):'unconfirmed · check wallet history';
+     message(side+' '+label+' · '+signature)
+    }
+    if(status==='failed'){
+     if(purchase?.signature===signature&&!purchase.recorded)purchase=undefined;
+     if(sale?.signature===signature)sale=undefined;
+    }
+    if(status==='confirmed'&&token===mint){
+     markChartFill(buying,signal.mark,signal.time);
+     render()
+    }
+   });
+   if(token!==mint)return;
    setMintDecimals(response.tokenDecimals);
-   const {signature}=response;
    if(buying&&!direct){
     purchase={...signal,reason,signature,second:Math.floor(signal.time/1000)}
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
    }
-   markChartFill(buying,signal.mark,signal.time);
    displayTurn();
-   message('Submitted '+(buying?'BUY':'SELL')+' · '+coin+'.');
   }catch(e){
    if(decision)failedQuote=quote?.id;
    message(e.message)
