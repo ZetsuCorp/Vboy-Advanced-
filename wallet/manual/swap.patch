@@ -1,0 +1,37 @@
+--- a/swap.ts
++++ b/swap.ts
+@@ -1,2 +1,3 @@
++import {manualInstructions,PUMP_AMM} from "./buttons.ts";
+ import { Buffer } from "node:buffer";
+ import { Connection, VersionedTransaction, PublicKey, TransactionInstruction, TransactionMessage, SYSVAR_CLOCK_PUBKEY } from "npm:@solana/web3.js@1.98.4";
+@@ -34,8 +35,15 @@
+     const [poolInfo,mintInfo,clock]=await connection.getMultipleAccountsInfo([poolKey,mint,SYSVAR_CLOCK_PUBKEY],"confirmed");
+     const program=poolInfo?.owner.toBase58();
+-    if(program!==DLMM_ID&&program!==DAMM_ID)throw Error("Selected pool is not Meteora DLMM or DAMM v2.");
++    const manual=body.manual===true;
++    if(manual&&program!==DLMM_ID&&program!==DAMM_ID&&program!==PUMP_AMM)throw Error("This pool is not a Meteora DLMM, DAMM v2 or PumpSwap pool.");
++    if(!manual&&program!==DLMM_ID&&program!==DAMM_ID)throw Error("Selected pool is not Meteora DLMM or DAMM v2.");
+     if(!mintInfo||!TOKEN_PROGRAMS.includes(mintInfo.owner.toBase58())||mintInfo.data.length<82)throw Error("Invalid token mint.");
+     const decimals=mintInfo.data[44];
+     const [ata]=PublicKey.findProgramAddressSync([owner.toBuffer(),mintInfo.owner.toBuffer(),mint.toBuffer()],ATA_PROGRAM);
++    let instructions:TransactionInstruction[];
++    if(manual){
++      instructions=await manualInstructions({DLMM_ID,DAMM_ID,program,connection,poolKey,owner,token,sol:SOL,buying,
++        size:BigInt(amount),decimals,clock,token2022:mintInfo.owner.toBase58()===TOKEN_PROGRAMS[1],bps:SWAP_BPS});
++    }else{
+     const {address,createNoopSigner,createSolanaRpc}=await import("https://esm.sh/@solana/kit@8.6.0?bundle&target=denonext");
+     const rpc=createSolanaRpc(connection.rpcEndpoint);
+@@ -77,10 +85,11 @@
+     }
+     // Kit account roles use bit 0 for writable and bit 1 for signer.
+-    const instructions=built.instructions.map(ix=>new TransactionInstruction({
++    instructions=built.instructions.map(ix=>new TransactionInstruction({
+       programId:new PublicKey(ix.programAddress),data:Buffer.from(ix.data??[]),
+       keys:(ix.accounts??[]).map(a=>({pubkey:new PublicKey(a.address),isSigner:!!(a.role&2),isWritable:!!(a.role&1)}))
+     }));
++    }
+     const swaps=instructions.filter(ix=>ix.programId.toBase58()===program);
+-    if(swaps.length!==1||!swaps[0].keys.some(a=>a.isWritable&&a.pubkey.equals(poolKey)))throw Error("Meteora swap pool mismatch.");
++    if(swaps.length!==1||!swaps[0].keys.some(a=>a.isWritable&&a.pubkey.equals(poolKey)))throw Error(manual?"Swap pool mismatch.":"Meteora swap pool mismatch.");
+     const {blockhash}=await connection.getLatestBlockhash("confirmed");
+     const message=new TransactionMessage({payerKey:owner,recentBlockhash:blockhash,instructions}).compileToV0Message();

@@ -125,10 +125,11 @@ const broker=(()=>{
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- function sendOrder({buying,token,lamports,session}){
+ function sendOrder({buying,token,lamports,session},direct){
   check(session===vboyWallet.session&&unlocked(),'Wallet locked.');
   check(token===mint&&pool&&venue,'Load the selected pool before trading.');
   const params={goal:true,mint,pool,venue};
+  if(direct)params.manual=true;
   if(buying){
    check(lamports>0n,'Enter a valid trade amount.');
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
@@ -179,7 +180,7 @@ const broker=(()=>{
   busy=true;
   try{
    displayTurn();
-   const response=await sendOrder(signal);
+   const response=await sendOrder(signal,direct);
    const {signature,outcome}=response;
    message(side+(response.status==='submitted'?' sent · confirming':' · delivery unverified')+' · '+signature);
    outcome?.then(result=>{
