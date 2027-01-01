@@ -444,14 +444,14 @@ async function lookupPool(token){
    const other=pair.relationships[side==='base'?'quote_token':'base_token'].data.id;
    const dex=pair.relationships.dex.data.id;
    return other==='solana_'+window.VHouseMarketData.assets[0].mint&&
-    /^(?:meteora(?:[-_](?:dlmm|damm[-_]?v2|v2|dlmm[-_]?v2))?|dlmm|damm[-_]?v2)$/i.test(dex);
+    /^(?:meteora(?:[-_].+)?|dlmm|damm[-_]?v2|pump(?:[-_.]?(?:fun|swap|amm))?)$/i.test(dex);
   });
   return {r,id,sideOf,x}
 }
 async function resolveMint(){
  try{
   const {r,id,sideOf,x}=await lookupPool(mint);
-  if(!x){feedNote=simulated?'No indexed Solana pool for this mint. Check the address.':'No matching Meteora SOL pool for this mint.';return}
+  if(!x){feedNote=simulated?'No indexed Solana pool for this mint. Check the address.':'No Meteora or Pump SOL pool found for this mint.';return}
   const t=r.included?.find(x=>x.id===id)?.attributes||{},a=x.attributes;
   broker.setMintDecimals(t.decimals);
   coin=t.symbol||mint.slice(0,6);venue=x.relationships.dex.data.id;leg=sideOf(x);pool=a.address;

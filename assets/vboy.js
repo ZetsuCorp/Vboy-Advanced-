@@ -125,19 +125,10 @@ const broker=(()=>{
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- async function sendOrder({buying,token,lamports,session},direct){
+ function sendOrder({buying,token,lamports,session}){
   check(session===vboyWallet.session&&unlocked(),'Wallet locked.');
-  const field=$('coin'),selected=field.selectedPool;
-  let route=token===mint&&pool?{pool,venue}:null;
-  if(direct&&selected?.mint===token)route=selected;
-  if(!route&&direct){
-   const {x}=await lookupPool(token);
-   if(x)route={pool:x.attributes.address,venue:x.relationships.dex.data.id};
-  }
-  check(route?.pool&&route.venue,'No matching Meteora SOL pool for this mint.');
-  check(field.value.trim()===token&&field.selectedPool===selected,'Selected token changed.');
-  check(session===vboyWallet.session&&unlocked(),'Wallet locked.');
-  const params={goal:true,mint:token,pool:route.pool,venue:route.venue};
+  check(token===mint&&pool&&venue,'Load the selected pool before trading.');
+  const params={goal:true,mint,pool,venue};
   if(buying){
    check(lamports>0n,'Enter a valid trade amount.');
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
@@ -176,8 +167,10 @@ const broker=(()=>{
  async function buttonOrder(buying,decision=null){
   if(busy||!unlocked())return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
-  const token=$('coin').value.trim();
-  if(!direct&&token!==mint)return message('Load the selected mint before trading.');
+  const token=mint;
+  const field=$('coin');
+  if(direct&&(field.value.trim()!==mint||(field.selectedPool&&field.selectedPool.pool!==pool)))
+   return message('Press Load to switch pools before trading.');
   if(!validMint(token)||token===market.assets[0].mint)return message('Enter a valid token mint.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
   const signal={token,buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
@@ -186,7 +179,7 @@ const broker=(()=>{
   busy=true;
   try{
    displayTurn();
-   const response=await sendOrder(signal,direct);
+   const response=await sendOrder(signal);
    const {signature,outcome}=response;
    message(side+(response.status==='submitted'?' sent · confirming':' · delivery unverified')+' · '+signature);
    outcome?.then(result=>{
