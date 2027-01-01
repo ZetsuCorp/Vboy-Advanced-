@@ -143,17 +143,8 @@ const broker=(()=>{
  async function sendOrder(buying,direct,signal){
   const {sol,lamports,session}=signal;
   if(!direct)check(Number.isFinite(sol)&&sol>0,'SOL price unavailable.');
-  const b=vboyWallet.balances;
   const token=signal.token;
-  let route={venue,pool};
   const selected=$('coin').selectedPool;
-  if(!buying&&direct&&selected?.mint===token){
-   route={venue:selected.venue,pool:selected.pool};
-  }else if(!buying&&direct&&(token!==mint||!pool)){
-   const {x}=await lookupPool(token);
-   check(x,'No matching Meteora SOL pool for this mint.');
-   route={venue:x.relationships.dex.data.id,pool:x.attributes.address};
-  }
   if(direct){
    check($('coin').value.trim()===token&&$('coin').selectedPool===selected,'Selected token changed.');
   }
@@ -172,7 +163,7 @@ const broker=(()=>{
    check(lamports>0n,'Enter a valid trade amount.');
    return vboyWallet.submit({goal:true,mint:token,action:'buy-token',lamports:String(lamports)})
   }
-  const params={goal:true,fast:true,meteora:true,...route,mint:token,availableSOL:String(raw(b.SOL,9))};
+  const params={goal:true,mint:token};
   if(direct){
    const holding=vboyWallet.holding(token);
    check(holding,'No tokens available to sell.');
