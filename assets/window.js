@@ -222,7 +222,7 @@ function streamChart(pair,decimals){
  function publish(q,slot,source){
   if(!q||known(q.key)||slot<latestSlot||q.time<(quote?.time||0))return;
   latestSlot=slot;
-  if(!simulated)q.marketCapUsd=reportedCap(source);
+  if(!simulated){q.marketCapUsd=reportedCap(source);feeLedger.observePoolFee(source)}
   ingest([q],true);
   // Let the existing controller act on this tick before the next paint.
   if(active&&position&&watching()&&(!simulated||!broker.busy)){if(simulated)displayTurn();broker.render()}
@@ -650,6 +650,62 @@ const feeLedger=(()=>{
   })
  }
  function retry(){for(const t of trades.values())if(t.state==='unavailable'||t.state==='partial')send(t)}
+ // Goal reads fees from the existing pool stream and confirmed wallet fees only.
+ let poolFee;
+ function observePoolFee(source){
+  const target=addressBytes(pool);
+  function read(raw){
+   const tag=Array.from(raw.slice(0,8),c=>c.charCodeAt(0)).join(',');
+   const view=new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer);
+   const u=i=>view.getBigUint64(i,true);
+   let fee,base;
+   if(raw.slice(120,152)===target&&(tag==='103,244,82,31,44,245,119,119'||tag==='62,47,55,10,165,3,220,42')){
+    // PumpSwap BuyEvent/SellEvent: user quote versus pool quote.
+    base=u(64);fee=u(112)>base?u(112)-base:base-u(112)
+   }else if(raw.slice(8,40)===target&&tag==='81,108,227,190,205,208,10,196'){
+    // DLMM Swap: fee includes the protocol share.
+    base=u(80);fee=u(97)
+   }else if(raw.slice(8,40)===target&&tag==='189,66,51,168,38,80,117,153'){
+    // DAMM v2 EvtSwap2: fees can be collected on input or output.
+    fee=u(108)+u(116)+u(124)+u(132);
+    base=u(60)>u(68)?u(60):u(84)+fee
+   }else return false;
+   if(base<=0n||fee>=base)return false;
+   poolFee={pool,fee,base};return true
+  }
+  const programs=[pumpAMM,'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo','cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG'];
+  const stack=[];
+  for(const line of source?.logs??source?.meta?.logMessages??[]){
+   if(/^Program \w+ invoke /.test(line)){stack.push(line.split(' ')[1]);continue}
+   if(/^Program \w+ (success|failed:)/.test(line)){stack.pop();continue}
+   if(line.startsWith('Program data: ')&&programs.includes(stack.at(-1)))try{if(read(atob(line.slice(14))))return}catch{}
+  }
+  // Anchor self-CPI events may be present only in parsed inner instructions.
+  for(const group of source?.meta?.innerInstructions??[])for(const ix of group.instructions){
+   if(!ix.data||ix.data.length>1600||!programs.includes(ix.programId))continue;
+   try{
+    let n=0n,raw='';
+    for(const c of ix.data)n=n*58n+BigInt('123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'.indexOf(c));
+    while(n>0n){raw=String.fromCharCode(Number(n&255n))+raw;n>>=8n}
+    if(raw.startsWith("\xe4\x45\xa5\x2e\x51\xcb\x9a\x1d")&&read(raw.slice(8)))return
+   }catch{}
+  }
+ }
+ function coversSale(){
+  const buy=rounds.get(rows.length+1)?.BUY;
+  if(!buy||buy.pool!==pool||buy.mint!==mint||buy.network==null||!(buy.rate>0&&units>0&&stake>0))return false;
+  const cost=Math.round(stake*1e9/buy.rate);
+  const held=vboyWallet.holding(mint);
+  const qty=held?Number(held.raw)/10**held.d:0;
+  const sol=vboyWallet.rate||buy.rate;
+  const value=Math.min(Math.round(units*price*1e9/buy.rate),Math.round(qty*price*1e9/sol));
+  if(!Number.isSafeInteger(cost)||!Number.isSafeInteger(value)||cost<=0||value<=cost)return false;
+  const rate=poolFee?.pool===pool?poolFee:buy.swap!=null?{fee:BigInt(buy.swap),base:BigInt(cost)}:null;
+  if(!rate)return false;
+  const gross=BigInt(value);
+  const swap=(gross*rate.fee+rate.base-1n)/rate.base;
+  return gross-BigInt(cost)>BigInt(buy.network)+swap
+ }
  function showCoverage(gross){
   let total=0,known=0,pending=false,partial=false;
   for(const t of trades.values()){
@@ -670,7 +726,7 @@ const feeLedger=(()=>{
   put('goalDelta',delta===0?'Even with '+label:
    (delta>0?'+$':'−$')+Math.abs(delta).toFixed(5)+(delta>0?' above ':' below ')+label)
  }
- return {reset,add,round,summary,exportEvents,retry,showCoverage,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
+ return {reset,add,round,summary,exportEvents,retry,showCoverage,observePoolFee,coversSale,missing:()=>Array.from(trades.values()).some(t=>t.state==='unavailable'||t.state==='partial')}
 })();
 if(!simulated&&$('retryFees'))$('retryFees').onclick=feeLedger.retry;
 function record(event,reason,extra={}){
@@ -1214,7 +1270,7 @@ function runWatcherGoal(holding,buySecond,run,busy,checking,lastGoalTrade,dispat
    const green=bars.filter(b=>b.c>b.o).length;
    put('goalCounts',red+' red · '+green+' green');
    const current=bars.at(-1),move=entryMark>0?(price-entryMark)/entryMark*100:goalMove();
-   if(!simulated&&!(current&&current.c>current.o&&entryMark>0&&price>entryMark))reason='';
+   if(!simulated&&!(current&&current.c>current.o&&entryMark>0&&price>entryMark&&feeLedger.coversSale()))reason='';
    else if(move!==null&&move>1.50+1e-12)reason='Goal · LAST MOVE '+pct(move);
    else if(simulated&&red>=4&&current.c<current.o)reason='Goal · four or more red';
    else if(green>=4&&current.c>current.o)reason='Goal · four or more green';
