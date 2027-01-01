@@ -794,7 +794,7 @@ function prune(now){
 }
 // Feed health uses the last successful response, independent of trade frequency.
 const live=()=>feedConnected;
-const canPlay=()=>watching()?!!pool:ready()&&freshTrade();
+const canPlay=()=>(!simulated||watching())?!!pool:ready()&&freshTrade();
 // Shared by the simulator and wallet. A quiet market does not invalidate the chart.
 const freshTrade=()=>!!quote&&quote.time<=feedNow();
 const dayOpenReady=()=>opening>0&&dateKey===dayKey(feedNow());
@@ -950,6 +950,10 @@ function startObservedRound(){
 $('play').onclick=()=>{
  if(simulated&&broker.busy)return;
  if(active||recovering){advanceClock(Date.now());active=recovering=false;paused=true;observe('Pause','Manual pause');note='Paused. Wallet holdings unchanged.'}
+ else if(!simulated&&(over||rows.length>=roundLimit)){
+  return vboyWallet.message('Run complete. Press Reset to start again.')
+ }
+ else if(!simulated&&!canPlay())return vboyWallet.message('Load a pool to play.');
  else if(canPlay()&&!over&&rows.length<roundLimit){
  if(!position){editRounds();if(!validRounds(roundInput.value))return;editAmount();if(parseAmount(amountInput.value)===null)return}
  if(!broker.startRun())return;
@@ -1274,7 +1278,7 @@ function render(){
  put('goalLabel',dir<0&&position?'Dip from high':'Price change from entry');
  put('banked',money(cap-startingAmount),col(cap-startingAmount));put('float',money(f),col(f));put('realized',money(realized),col(realized));
  let net=over&&rows.length===roundLimit?rows.at(-1).net:realized+f;put('net',money(net),col(net));
- $('play').disabled=invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay());
+ $('play').disabled=simulated&&(invalidRounds||invalidAmount||over||(!active&&!recovering&&!canPlay()));
  put('play',active||recovering?'Ⅱ Pause':paused?'▶ Resume':'▶ Play');
  put('mode',!ok?feedStatus():'Individual '+coin+'/USD trades · '+(simulated?'Fake SOL':'Wallet')+' · '+broker.mode()+'.');
  $('moves').innerHTML=Array.from({length:12},(_,i)=>{let m=moves[i];return '<span class="tile '+(m?col(m):'')+'">'+(m?m>0?'↑':'↓':m===0?'–':'·')+'</span>'}).join('');

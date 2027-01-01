@@ -60,7 +60,7 @@ const broker=(()=>{
   const rawHeld=sellTurn();
   // One continuous Watcher signal is one action, including while the chart redraws.
   let goal;
-  runWatcherGoal(rawHeld,purchase?.second,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
+  runWatcherGoal(rawHeld,purchase?.second??0,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
    if(inFlight||buying===rawHeld||lastGoalTrade===quote.id)return;
    goal=buying;
    if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
@@ -73,7 +73,6 @@ const broker=(()=>{
   const size=entered();
   // A pending order must not disable the manual controls.
   $('buy').disabled=$('sell').disabled=false;
-  if(active||recovering||paused)$('play').disabled=false;
   put('stake',balance===undefined?'—':balance+' '+coin);
   if(balance!==undefined){
    reflectBalance(balance);
@@ -111,10 +110,14 @@ const broker=(()=>{
   window.addEventListener('beforeunload',e=>{if(units){e.preventDefault();e.returnValue=''}});
  }
  function startRun(){
-  if(!asset||!unlocked()||!vboyWallet.balances||!canPlay())return false;
-  if(!watching())return true;
-  if(!run){run={limit:roundLimit,mint,session:vboyWallet.session}}
-  return run.session===vboyWallet.session&&run.mint===mint&&run.limit===roundLimit
+  if(!unlocked()){message('Unlock VBoy to play.');return false}
+  const field=$('coin');
+  if(!asset||!pool||field.value.trim()!==mint||(field.selectedPool&&field.selectedPool.pool!==pool)){
+   message('Load the selected pool to play.');return false
+  }
+  if(watching())run={limit:roundLimit,mint,session:vboyWallet.session};
+  // controls() evaluates Auto only after the wallet publishes the selected balance.
+  return true
  }
  let mintDecimals=null;
  function setMintDecimals(n){
