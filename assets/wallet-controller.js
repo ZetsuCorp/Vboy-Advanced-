@@ -225,9 +225,7 @@ const vboyWallet=(()=>{
   }else if(!feed)connect()
  }
  async function submit(body){
-  const recentPrices=body.mint===asset&&typeof tape!=='undefined'
-   ?tape.slice(-5).filter(q=>q.time>=Date.now()-60000).map(q=>q.p):[];
-  const response=await call(wallet,{...body,recentPrices});
+  const response=await call(wallet,body);
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
   void verifyTrade(response,version,body.action==='buy-token'?'BUY':'SELL');
   return response
