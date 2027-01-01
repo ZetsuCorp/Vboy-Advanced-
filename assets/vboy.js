@@ -5,7 +5,8 @@ const broker=(()=>{
  const market=window.VHouseMarketData;
  let asset,purchase,sale;
  let solEntry=false;
- let busy=false;
+ let inFlight=0;
+ let watcherClick=null;
  const toSOL=n=>String(n/1000000000n)+('.'+String(n%1000000000n).padStart(9,'0')).replace(/0+$/,'').replace(/[.]$/,'')+' SOL';
  function entered(){
   const v=$('solAmount').value;
@@ -60,7 +61,7 @@ const broker=(()=>{
   // One continuous Watcher signal is one action, including while the chart redraws.
   let goal;
   runWatcherGoal(rawHeld,purchase?.second,run,false,false,lastGoalTrade,(buying,reason,vote)=>{
-   if(busy||buying===rawHeld||lastGoalTrade===quote.id)return;
+   if(inFlight||buying===rawHeld||lastGoalTrade===quote.id)return;
    goal=buying;
    if(previousGoal!==goal)dispatchGoal(buying,reason,vote)
   },purchase?.mark);
@@ -69,18 +70,15 @@ const broker=(()=>{
  function controls(){
   const ok=unlocked()&&vboyWallet.balances;
   const balance=liveBalance();
-  const blocked=!ok||!asset||busy;
-  if(active||recovering)$('play').disabled=false;
-  else if(blocked)$('play').disabled=true;
   const size=entered();
-  const manualBlocked=!unlocked()||busy;
-  $('buy').disabled=manualBlocked||size<=0n||(!solEntry&&!parseAmount(amountInput.value));
-  $('sell').disabled=manualBlocked;
+  // A pending order must not disable the manual controls.
+  $('buy').disabled=$('sell').disabled=false;
+  if(active||recovering||paused)$('play').disabled=false;
   put('stake',balance===undefined?'—':balance+' '+coin);
   if(balance!==undefined){
    reflectBalance(balance);
    displayTurn();
-   if(!busy&&quote&&failedQuote!==quote.id)runGoal()
+   if(!inFlight&&quote&&failedQuote!==quote.id)runGoal()
   }else{
    const panel=$('activeTurn');
    panel.dataset.side='';
@@ -93,15 +91,12 @@ const broker=(()=>{
   if(!solEntry&&!amountInput.disabled)syncInputs();
   put('cash',ok?vboyWallet.balances.SOL+' SOL':'—');
   put('nextSol',units?'After sale':over?'Complete':size>0n?toSOL(size):'—');
-  if(!units&&!active&&!recovering&&(!vboyWallet.rate||size<=0n||!ok||size>raw(vboyWallet.balances.SOL,9))){
-   $('play').disabled=true;
-  }
   if(ok&&size>raw(vboyWallet.balances.SOL,9)&&!units)put('nextSol','Insufficient SOL');
  }
  function init(){
   $('coin').addEventListener('input',()=>{delete $('coin').selectedPool});
-  $('buy').onclick=()=>buttonOrder(true);
-  $('sell').onclick=()=>buttonOrder(false);
+  $('buy').onclick=()=>buttonOrder(true,watcherClick);
+  $('sell').onclick=()=>buttonOrder(false,watcherClick);
   asset=validMint(mint)&&mint!==market.assets[0].mint;
   vboyWallet.bind(asset?mint:null,()=>{endRun();pause();render()},()=>{syncInputs();render()});
   if(mint)coin=mint.slice(0,6);
@@ -125,11 +120,11 @@ const broker=(()=>{
  function setMintDecimals(n){
   if(Number.isInteger(n)&&n>=0&&n<=255)mintDecimals=n
  }
- function sendOrder({buying,token,lamports,session},direct){
+ function sendOrder({buying,token,lamports,session,source}){
   check(session===vboyWallet.session&&unlocked(),'Wallet locked.');
   check(token===mint&&pool&&venue,'Load the selected pool before trading.');
-  const params={goal:true,mint,pool,venue};
-  if(direct)params.manual=true;
+  // Both triggers use the wallet's button endpoints. Preserve the trigger for reporting.
+  const params={goal:true,mint,pool,venue,manual:true,source};
   if(buying){
    check(lamports>0n,'Enter a valid trade amount.');
    return vboyWallet.submit({...params,action:'buy-token',lamports:String(lamports)})
@@ -162,25 +157,28 @@ const broker=(()=>{
   if(buying&&purchase&&!purchase.recorded)return;
   if(lastGoalTrade===quote.id)return;
   lastGoalTrade=quote.id;
-  buttonOrder(buying,{reason,vote})
+  // click() dispatches synchronously. Only this click carries the watcher decision.
+  watcherClick={reason,vote};
+  try{$(buying?'buy':'sell').click()}finally{watcherClick=null}
  }
  let latestOrder=0;
  async function buttonOrder(buying,decision=null){
-  if(busy||!unlocked())return;
+  if(!unlocked())return message('Unlock VBoy to continue.');
+  if(decision&&inFlight)return;
   const direct=!decision,reason=decision?.reason||'Manual',vote=decision?.vote||null;
   const token=mint;
   const field=$('coin');
-  if(direct&&(field.value.trim()!==mint||(field.selectedPool&&field.selectedPool.pool!==pool)))
+  if(field.value.trim()!==mint||(field.selectedPool&&field.selectedPool.pool!==pool))
    return message('Press Load to switch pools before trading.');
   if(!validMint(token)||token===market.assets[0].mint)return message('Enter a valid token mint.');
   if(buying&&!solEntry&&!parseAmount(amountInput.value))return message('Enter a valid trade amount.');
-  const signal={token,buying,allocation:buying?undefined:purchase,session:vboyWallet.session,
+  const signal={token,buying,source:direct?'button':'watcher',allocation:buying?undefined:purchase,session:vboyWallet.session,
    time:quote?.time??Date.now(),mark:price,sol:vboyWallet.rate,lamports:buying?entered():0n};
   const order=++latestOrder,side=buying?'BUY':'SELL';
-  busy=true;
+  inFlight++;
   try{
    displayTurn();
-   const response=await sendOrder(signal,direct);
+   const response=await sendOrder(signal);
    const {signature,outcome}=response;
    message(side+(response.status==='submitted'?' sent · confirming':' · delivery unverified')+' · '+signature);
    outcome?.then(result=>{
@@ -201,7 +199,7 @@ const broker=(()=>{
    });
    if(token!==mint)return;
    setMintDecimals(response.tokenDecimals);
-   if(buying&&!direct){
+   if(buying&&(!direct||watching())){
     purchase={...signal,reason,signature,second:Math.floor(signal.time/1000)}
    }else if(!buying&&signal.allocation){
     sale={reason,vote,signature,sol:signal.sol,mark:signal.mark,time:signal.time}
@@ -210,7 +208,7 @@ const broker=(()=>{
   }catch(e){
    if(decision)failedQuote=quote?.id;
    message(e.message)
-  }finally{busy=false;render()}
+  }finally{inFlight--;render()}
  }
- return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return busy},get sellTurn(){return sellTurn()}}
+ return {setMintDecimals,init,clearAllocation,startRun,extendRun,endRun,mode,fromUSD,render:controls,get busy(){return inFlight>0},get sellTurn(){return sellTurn()}}
 })();
