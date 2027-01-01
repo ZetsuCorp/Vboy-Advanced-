@@ -227,7 +227,12 @@ const vboyWallet=(()=>{
   }else if(!feed)connect()
  }
  async function submit(body){
-  const response=await call(wallet,body);
+  let endpoint=wallet;
+  if(body.manual===true){
+   const pump=/^pump(?:[-_.]?(?:fun|swap|amm))?$/i.test(body.venue);
+   if(pump)endpoint='vboy-manual-pumpswap';
+  }
+  const response=await call(endpoint,body);
   check(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(response?.signature||''),'Wallet returned no valid signature.');
   return {...response,outcome:verifyTrade(response,version)}
  }
