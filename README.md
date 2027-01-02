@@ -25,7 +25,14 @@ The simulator allows users to evaluate the volatility harvesting strategy using 
 Core Objective
 Turn market volatility into an opportunity for recurring earnings.
 
-Developed by Zetsu R&D
+Starting Balance Gross Profit Ending Balance
+$2.9900 · +$1.3174 $4.3074
+$290.00 +$127.77 $417.77
+$500.00 +$220.30 "$720.30
+"Trading time32 minutes, 33 seconds
+🤣🤣🤣🤣🥂Developed by Zetsu R&D
+
+
 A division of Zetsumetsu Corporation.
 © 2027 Zetsumetsu Corporation™  
 All systems, products, and materials are the property of Zetsumetsu Corporation.  
